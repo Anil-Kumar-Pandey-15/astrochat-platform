@@ -7,7 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CalendarIcon, Sun, Moon, Clock, Award, Compass, ShieldAlert, BookOpen, CalendarCheck, MapPin, LocateFixed, Search, Loader2 } from "lucide-react";
+import { CalendarIcon, Sun, Moon, Clock, Award, Compass, ShieldAlert, BookOpen, CalendarCheck, MapPin, LocateFixed, Search, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Input } from '@/components/ui/input';
 import { 
@@ -21,12 +21,13 @@ import {
   formatMinutesTo12HourTime,
   PanchangData,
   PanchangSystem,
+  FestivalCategory,
   getDynamicFestivalsForMonth,
   getDynamicMuhuratsForMonth
 } from '@/lib/astroEngine';
 import { toast } from 'sonner';
 
-import { INDIAN_CITIES, ALL_CITIES, City } from '@/data/citiesData';
+import { INDIAN_CITIES, ALL_CITIES, INDIAN_LOCALITIES, City, searchIndiaPlacesRemote } from '@/data/citiesData';
 
 const DEFAULT_CITY: City = INDIAN_CITIES.find(c => c.name === "Patna") || {
   name: "Patna",
@@ -35,16 +36,27 @@ const DEFAULT_CITY: City = INDIAN_CITIES.find(c => c.name === "Patna") || {
   lng: 85.1376
 };
 
-const formatLocalDateISO = (d: Date) =>
-  `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const MIN_SUPPORTED_YEAR = -50000;
+const MAX_SUPPORTED_YEAR = 50000;
+
+const MONTH_LABELS_HI = [
+  'जनवरी', 'फरवरी', 'मार्च', 'अप्रैल', 'मई', 'जून',
+  'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'
+];
+
+const formatLocalDateISO = (d: Date) => {
+  const y = d.getFullYear();
+  const yStr = y < 0 ? `-${String(Math.abs(y)).padStart(4, '0')}` : String(y).padStart(4, '0');
+  return `${yStr}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const parseLocalDateISO = (dateStr: string): Date | null => {
-  const match = /^(\d{1,4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  const match = /^(-?\d+)-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!match) return null;
   const y = Number(match[1]);
   const m = Number(match[2]);
   const day = Number(match[3]);
-  if (!Number.isInteger(y) || y < 1 || y > 9999 || m < 1 || m > 12 || day < 1 || day > 31) {
+  if (!Number.isInteger(y) || y < MIN_SUPPORTED_YEAR || y > MAX_SUPPORTED_YEAR || m < 1 || m > 12 || day < 1 || day > 31) {
     return null;
   }
   const dt = new Date(0);
@@ -81,29 +93,34 @@ const PanchangPage = () => {
   const [gulikaTime, setGulikaTime] = useState<string>('');
   const [isWednesday, setIsWednesday] = useState<boolean>(false);
   const [liveTime, setLiveTime] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<string>('panchang');
+  const [festivalFilter, setFestivalFilter] = useState<'all' | FestivalCategory>('all');
+  const [festivalScope, setFestivalScope] = useState<'month' | 'year'>('month');
+  const [festivalSearch, setFestivalSearch] = useState<string>('');
 
   const isToday = (dateStr: string) => {
     return dateStr === formatLocalDateISO(new Date());
   };
 
-  // Filtered built-in cities (Indian cities prioritized; shows all Indian cities when box is focused without typing)
+  // Filtered built-in cities + localities (Indian cities prioritized; includes sub-places when searching)
   const localMatches = React.useMemo(() => {
     const q = isEditingCity ? citySearch.trim().toLowerCase() : '';
     if (!q) return INDIAN_CITIES;
-    return ALL_CITIES.filter(city =>
+    const pool = [...ALL_CITIES, ...INDIAN_LOCALITIES];
+    return pool.filter(city =>
       city.name.toLowerCase().includes(q) ||
       city.state.toLowerCase().includes(q)
     );
   }, [citySearch, isEditingCity]);
 
-  // Live India geocoding fallback when user types a town/village not in built-in list
+  // Live India-wide sub-place & locality geocoding (any mohalla, colony, town, village, PIN code)
   useEffect(() => {
     if (!isEditingCity) {
       setRemoteCities([]);
       return;
     }
     const q = citySearch.trim();
-    if (q.length < 3 || localMatches.length >= 3) {
+    if (q.length < 2) {
       setRemoteCities([]);
       return;
     }
@@ -112,36 +129,20 @@ const PanchangPage = () => {
     const timer = setTimeout(async () => {
       setIsSearchingRemote(true);
       try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=6&addressdetails=1&q=${encodeURIComponent(q)}`,
-          { signal: controller.signal, headers: { 'Accept-Language': 'en' } }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        const mapped: City[] = (Array.isArray(data) ? data : []).map((item: any) => {
-          const addr = item.address || {};
-          const placeName = addr.city || addr.town || addr.village || addr.county || item.display_name?.split(',')[0] || q;
-          const stateName = addr.state || 'India';
-          return {
-            name: placeName,
-            state: stateName,
-            lat: parseFloat(item.lat),
-            lng: parseFloat(item.lon)
-          };
-        }).filter((c: City) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+        const mapped = await searchIndiaPlacesRemote(q, controller.signal);
         setRemoteCities(mapped);
       } catch {
         // Ignore abort / offline fallback
       } finally {
         setIsSearchingRemote(false);
       }
-    }, 450);
+    }, 350);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [citySearch, isEditingCity, localMatches.length]);
+  }, [citySearch, isEditingCity]);
 
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
@@ -274,22 +275,57 @@ const PanchangPage = () => {
   const activeYear = parsedSelected.getFullYear();
   const activeMonth = parsedSelected.getMonth();
 
-  const applyYearChange = (newYear: number) => {
-    const clamped = Math.max(1, Math.min(9999, Math.floor(newYear)));
-    setYearInput(String(clamped));
+  const applyDateParts = (newYear: number, newMonth: number, newDay: number) => {
+    const clampedYear = Math.max(MIN_SUPPORTED_YEAR, Math.min(MAX_SUPPORTED_YEAR, Math.floor(newYear)));
+    setYearInput(String(clampedYear));
     const maxDay = new Date(0);
-    maxDay.setUTCFullYear(clamped, activeMonth + 1, 0);
-    const safeDay = Math.min(parsedSelected.getDate(), maxDay.getUTCDate());
+    maxDay.setUTCFullYear(clampedYear, newMonth + 1, 0);
+    const safeDay = Math.max(1, Math.min(newDay, maxDay.getUTCDate()));
     const nextDt = new Date(0);
-    nextDt.setFullYear(clamped, activeMonth, safeDay);
+    nextDt.setFullYear(clampedYear, newMonth, safeDay);
     nextDt.setHours(12, 0, 0, 0);
     setSelectedDate(formatLocalDateISO(nextDt));
   };
 
-  // Dynamic Festivals & Muhurats calculated for ANY selected year and month
+  const applyYearChange = (newYear: number) => {
+    applyDateParts(newYear, activeMonth, parsedSelected.getDate());
+  };
+
+  // Dynamic Festivals & Muhurats calculated for ANY selected year and month (or full 12 months)
   const dynamicFestivals = React.useMemo(
     () => getDynamicFestivalsForMonth(activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem),
     [activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem]
+  );
+
+  const yearlyFestivals = React.useMemo(() => {
+    if (festivalScope !== 'year') return [];
+    const all: typeof dynamicFestivals = [];
+    for (let m = 0; m < 12; m++) {
+      all.push(...getDynamicFestivalsForMonth(activeYear, m, selectedCityObj.lat, selectedCityObj.lng, panchangSystem));
+    }
+    return all;
+  }, [festivalScope, activeYear, selectedCityObj.lat, selectedCityObj.lng, panchangSystem]);
+
+  const scopedFestivals = festivalScope === 'year' ? yearlyFestivals : dynamicFestivals;
+
+  const filteredFestivals = React.useMemo(() => {
+    const q = festivalSearch.trim().toLowerCase();
+    return scopedFestivals.filter(f => {
+      if (festivalFilter !== 'all' && f.category !== festivalFilter) return false;
+      if (!q) return true;
+      return (
+        f.name.toLowerCase().includes(q) ||
+        f.hinduDate.toLowerCase().includes(q) ||
+        f.date.toLowerCase().includes(q) ||
+        f.type.toLowerCase().includes(q) ||
+        (f.doshStatus || '').toLowerCase().includes(q)
+      );
+    });
+  }, [scopedFestivals, festivalFilter, festivalSearch]);
+
+  const todayMatchedFestivals = React.useMemo(
+    () => dynamicFestivals.filter(f => f.dayNum === parsedSelected.getDate()),
+    [dynamicFestivals, parsedSelected]
   );
 
   const dynamicMuhurats = React.useMemo(
@@ -317,20 +353,59 @@ const PanchangPage = () => {
               <span className="text-xs font-semibold text-purple-300 uppercase tracking-wider">
                 {language === 'en' ? 'Date' : 'तिथि चुनें'}:
               </span>
-              <Input 
-                type="date"
-                min="0001-01-01"
-                max="9999-12-31"
-                value={selectedDate} 
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedDate(val);
-                  const p = parseLocalDateISO(val);
-                  if (p) setYearInput(String(p.getFullYear()));
-                }}
-                className="bg-black/35 border-purple-900/40 text-sm max-w-[165px]"
-              />
-              <div className="flex items-center gap-1 bg-black/35 border border-purple-900/40 rounded-md px-1.5 py-0.5">
+              {activeYear >= 1 && activeYear <= 9999 ? (
+                <Input 
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={selectedDate} 
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedDate(val);
+                    const p = parseLocalDateISO(val);
+                    if (p) setYearInput(String(p.getFullYear()));
+                  }}
+                  className="bg-black/35 border-purple-900/40 text-sm max-w-[165px]"
+                />
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <Select
+                    value={String(parsedSelected.getDate())}
+                    onValueChange={(v) => applyDateParts(activeYear, activeMonth, Number(v))}
+                  >
+                    <SelectTrigger className="bg-black/35 border-purple-900/40 text-xs h-9 w-[66px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: (() => { const d = new Date(0); d.setUTCFullYear(activeYear, activeMonth + 1, 0); return d.getUTCDate(); })() }, (_, i) => i + 1).map(dayNum => (
+                        <SelectItem key={dayNum} value={String(dayNum)}>{dayNum}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={String(activeMonth)}
+                    onValueChange={(v) => applyDateParts(activeYear, Number(v), parsedSelected.getDate())}
+                  >
+                    <SelectTrigger className="bg-black/35 border-purple-900/40 text-xs h-9 w-[104px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MONTH_LABELS_HI.map((mLabel, mIdx) => (
+                        <SelectItem key={mIdx} value={String(mIdx)}>{mLabel}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className="flex items-center gap-1 bg-black/35 border border-purple-900/40 rounded-md px-1.5 py-0.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => applyYearChange(activeYear - 1000)}
+                  title={language === 'en' ? '1000 Years Back' : '1000 वर्ष पहले'}
+                  className="px-1.5 py-0.5 text-[11px] text-purple-300 hover:bg-purple-900/40 rounded"
+                >
+                  -1000Y
+                </button>
                 <button
                   type="button"
                   onClick={() => applyYearChange(activeYear - 1)}
@@ -341,14 +416,15 @@ const PanchangPage = () => {
                 </button>
                 <Input
                   type="number"
-                  min={1}
-                  max={9999}
+                  min={MIN_SUPPORTED_YEAR}
+                  max={MAX_SUPPORTED_YEAR}
                   value={yearInput}
                   onChange={(e) => {
                     const v = e.target.value;
                     setYearInput(v);
+                    if (v === '' || v === '-') return;
                     const n = Number(v);
-                    if (Number.isInteger(n) && n >= 1 && n <= 9999 && v.length >= 1) {
+                    if (Number.isInteger(n) && n >= MIN_SUPPORTED_YEAR && n <= MAX_SUPPORTED_YEAR) {
                       const maxDay = new Date(0);
                       maxDay.setUTCFullYear(n, activeMonth + 1, 0);
                       const safeDay = Math.min(parsedSelected.getDate(), maxDay.getUTCDate());
@@ -360,7 +436,7 @@ const PanchangPage = () => {
                   }}
                   aria-label="Year"
                   placeholder="Year"
-                  className="bg-transparent border-0 text-center text-xs font-mono w-[62px] h-6 p-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-amber-300"
+                  className="bg-transparent border-0 text-center text-xs font-mono w-[72px] h-6 p-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-amber-300"
                 />
                 <button
                   type="button"
@@ -369,6 +445,14 @@ const PanchangPage = () => {
                   className="px-1.5 py-0.5 text-[11px] text-purple-300 hover:bg-purple-900/40 rounded"
                 >
                   +1Y
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyYearChange(activeYear + 5000)}
+                  title={language === 'en' ? '5000 Years Later' : '5000 वर्ष बाद'}
+                  className="px-1.5 py-0.5 text-[11px] text-purple-300 hover:bg-purple-900/40 rounded"
+                >
+                  +5000Y
                 </button>
                 <button
                   type="button"
@@ -410,7 +494,7 @@ const PanchangPage = () => {
                         setCitySearch(`${selectedCityObj.name}, ${selectedCityObj.state}`);
                       }, 250);
                     }}
-                    placeholder={language === 'en' ? "Search any Indian city..." : "भारत का कोई भी शहर खोजें..."}
+                    placeholder={language === 'en' ? "City, area, village or PIN..." : "शहर, मोहल्ला, कस्बा या गाँव खोजें..."}
                     className="bg-transparent border-0 outline-none p-0 text-xs w-full focus-visible:ring-0 focus-visible:ring-offset-0 h-6 text-slate-100"
                   />
                   <button
@@ -519,9 +603,12 @@ const PanchangPage = () => {
         </div>
 
         {panchang && (
-          <Tabs defaultValue="panchang" className="w-full">
-            <TabsList className="grid grid-cols-5 w-full bg-purple-950/20 text-xs sm:text-sm">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="grid grid-cols-3 sm:grid-cols-6 w-full h-auto bg-purple-950/20 text-xs sm:text-sm gap-1 p-1">
               <TabsTrigger value="panchang">{language === 'en' ? 'Panchang' : 'मुख्य पंचांग'}</TabsTrigger>
+              <TabsTrigger value="festivals" className="text-amber-300 data-[state=active]:text-amber-200">
+                {language === 'en' ? 'Festivals & Vrats' : 'त्योहार व व्रत'}
+              </TabsTrigger>
               <TabsTrigger value="muhurats">{language === 'en' ? 'Muhurats' : '30 मुहूर्त'}</TabsTrigger>
               <TabsTrigger value="choghadiya">{language === 'en' ? 'Choghadiya' : 'चौघड़िया'}</TabsTrigger>
               <TabsTrigger value="hora">{language === 'en' ? 'Hora' : 'होरा चक्र'}</TabsTrigger>
@@ -786,6 +873,58 @@ const PanchangPage = () => {
                 </div>
               </div>
 
+              {/* Selected Day / Month Festivals & Vrats Preview inside Main Panchang */}
+              <Card className="bg-purple-950/10 border-amber-800/30">
+                <CardHeader className="pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle className="text-amber-300 text-sm sm:text-base flex items-center gap-2">
+                      <CalendarCheck className="h-4 w-4 text-amber-400" />
+                      {language === 'en'
+                        ? `${MONTH_LABELS_HI[activeMonth]} ${activeYear} — Festivals & Vrats`
+                        : `${MONTH_LABELS_HI[activeMonth]} ${activeYear} के प्रमुख व्रत एवं त्योहार`}
+                    </CardTitle>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setActiveTab('festivals')}
+                      className="h-7 text-xs border-amber-500/40 text-amber-300 hover:bg-amber-950/40"
+                    >
+                      {language === 'en' ? 'View Full Year & Dosh Details →' : 'सभी त्योहार, पूरे साल व दोष विवरण देखें →'}
+                    </Button>
+                  </div>
+                  {todayMatchedFestivals.length > 0 && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-amber-950/30 border border-amber-600/40 text-xs text-amber-200 flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-amber-300">आज का विशेष पर्व/व्रत:</span>
+                      {todayMatchedFestivals.map((tf, idx) => (
+                        <span key={idx} className="inline-flex items-center gap-1.5 bg-black/30 px-2 py-0.5 rounded border border-amber-700/30">
+                          <span className="font-semibold text-white">{tf.name}</span>
+                          <span className="text-[11px] text-emerald-300">({tf.doshStatus})</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </CardHeader>
+                <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs pt-2">
+                  {dynamicFestivals.slice(0, 6).map((f, idx) => (
+                    <div
+                      key={`summary-${f.name}-${idx}`}
+                      onClick={() => setActiveTab('festivals')}
+                      className="cursor-pointer rounded-lg border border-purple-900/30 bg-black/25 hover:bg-purple-950/30 p-2.5 transition-colors flex flex-col gap-1"
+                    >
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="font-bold text-slate-100 line-clamp-1">{f.name}</span>
+                        <span className="text-[10px] font-mono text-amber-300 shrink-0">{f.dayNum} {MONTH_LABELS_HI[activeMonth]}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-400 line-clamp-1">{f.durationText || f.time}</span>
+                      <span className={`text-[10px] font-medium ${f.hasDosh ? 'text-amber-300' : 'text-emerald-300'}`}>
+                        {f.doshStatus}
+                      </span>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+
               <p className="text-[11px] text-muted-foreground text-center pt-1">
                 {panchangSystem === 'surya_siddhanta'
                   ? (language === 'en'
@@ -795,6 +934,155 @@ const PanchangPage = () => {
                       ? `Calculated using Drik Ganita (Lahiri Chitrapaksha Ayanamsa) for ${selectedCityObj.name}, ${selectedCityObj.state} in IST.`
                       : `गणना पद्धति: दृक् गणित (लाहिड़ी चित्रापक्ष अयनांश) — ${selectedCityObj.name}, ${selectedCityObj.state} के सटीक अक्षांश-देशांतर व IST पर आधारित।`)}
               </p>
+            </TabsContent>
+
+            {/* Dedicated Festivals & Vrats Tab (Month + Full Year) */}
+            <TabsContent value="festivals" className="mt-4">
+              <Card className="bg-purple-950/5 border-purple-900/20">
+                <CardHeader className="pb-3 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-amber-300 text-base flex items-center">
+                        <CalendarCheck className="mr-2 text-amber-500 h-5 w-5" />
+                        {festivalScope === 'year'
+                          ? (language === 'en' ? `All Festivals & Vrats (${activeYear})` : `संपूर्ण वर्ष ${activeYear} के सभी व्रत, हिन्दू एवं भारतीय त्योहार`)
+                          : (language === 'en' ? `Festivals & Vrats (${MONTH_LABELS_HI[activeMonth]} ${activeYear})` : `${MONTH_LABELS_HI[activeMonth]} ${activeYear} — व्रत, त्योहार, तिथि समय एवं दोष विवरण`)}
+                      </CardTitle>
+                      <CardDescription className="mt-1">
+                        {language === 'en'
+                          ? 'Every Ekadashi, Pradosh, Chaturthi, Panchami, Purnima, Amavasya & Major Festivals with exact start-end & Dosh rules'
+                          : 'हर एकादशी, प्रदोष (त्रयोदशी), चतुर्थी, पंचमी, पूर्णिमा, अमावस्या व सभी हिन्दू/राष्ट्रीय त्योहार — कब हैं, कब से कब तक और किसमें दोष है किसमें नहीं'}
+                      </CardDescription>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={festivalScope === 'month' ? 'default' : 'outline'}
+                        onClick={() => setFestivalScope('month')}
+                        className={`h-8 text-xs ${festivalScope === 'month' ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'border-purple-800/40 text-slate-300'}`}
+                      >
+                        इस माह ({MONTH_LABELS_HI[activeMonth]})
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={festivalScope === 'year' ? 'default' : 'outline'}
+                        onClick={() => setFestivalScope('year')}
+                        className={`h-8 text-xs ${festivalScope === 'year' ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'border-purple-800/40 text-slate-300'}`}
+                      >
+                        पूरा वर्ष ({activeYear} — 12 माह)
+                      </Button>
+                      <Badge variant="outline" className="text-xs border-amber-500/30 text-amber-300 shrink-0">
+                        {filteredFestivals.length} पर्व / व्रत
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {([
+                        { id: 'all', label: 'सभी' },
+                        { id: 'ekadashi', label: 'एकादशी' },
+                        { id: 'pradosh', label: 'त्रयोदशी / प्रदोष' },
+                        { id: 'chaturthi_panchami', label: 'चतुर्थी व पंचमी' },
+                        { id: 'purnima_amavasya', label: 'पूर्णिमा व अमावस्या' },
+                        { id: 'major', label: 'प्रमुख त्योहार' }
+                      ] as const).map(tab => (
+                        <Button
+                          key={tab.id}
+                          type="button"
+                          size="sm"
+                          variant={festivalFilter === tab.id ? 'default' : 'outline'}
+                          onClick={() => setFestivalFilter(tab.id)}
+                          className={`h-7 text-[11px] px-2.5 ${
+                            festivalFilter === tab.id
+                              ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-500'
+                              : 'border-purple-800/40 text-slate-300 hover:bg-purple-950/40'
+                          }`}
+                        >
+                          {tab.label}
+                        </Button>
+                      ))}
+                    </div>
+
+                    <div className="relative w-full sm:w-[240px]">
+                      <Search className="h-3.5 w-3.5 text-purple-400 absolute left-2.5 top-2.5" />
+                      <Input
+                        type="text"
+                        value={festivalSearch}
+                        onChange={(e) => setFestivalSearch(e.target.value)}
+                        placeholder="त्योहार खोजें (दिवाली, छठ, एकादशी...)"
+                        className="pl-8 h-8 text-xs bg-black/35 border-purple-900/40 text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs max-h-[700px] overflow-y-auto">
+                  {filteredFestivals.length === 0 ? (
+                    <div className="py-8 text-center text-slate-400">
+                      चयनित श्रेणी या खोज के लिए कोई व्रत/त्योहार नहीं मिला।
+                    </div>
+                  ) : (
+                    filteredFestivals.map((f, idx) => (
+                      <div
+                        key={`tab-${f.name}-${f.date}-${idx}`}
+                        className={`flex flex-col rounded-lg border p-3 gap-2 ${
+                          f.hasDosh
+                            ? 'bg-amber-950/15 border-amber-700/35'
+                            : 'bg-purple-950/20 border-purple-900/25'
+                        }`}
+                      >
+                        <div className="flex flex-wrap justify-between items-start gap-2">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-bold text-sm text-slate-100">{f.name}</span>
+                            <span className="text-[11px] text-purple-300">{f.hinduDate}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                            <span className="text-[11px] font-semibold text-amber-300 bg-amber-950/30 px-2 py-0.5 rounded border border-amber-800/40 font-mono">
+                              {f.date}
+                            </span>
+                            <Badge variant="cosmic" className="text-[10px] px-2 py-0.5">
+                              {f.type}
+                            </Badge>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] bg-black/20 rounded px-2.5 py-2 border border-purple-900/20">
+                          <div>
+                            <span className="text-slate-400">कब से कब तक: </span>
+                            <span className="text-slate-200 font-medium">{f.durationText || f.time}</span>
+                          </div>
+                          {f.pujaWindow && (
+                            <div>
+                              <span className="text-slate-400">पूजन / पारण समय: </span>
+                              <span className="text-emerald-300 font-medium">{f.pujaWindow}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className={`flex items-start gap-2 rounded px-2.5 py-1.5 text-[11px] ${
+                          f.hasDosh
+                            ? 'bg-amber-950/30 border border-amber-600/30 text-amber-200'
+                            : 'bg-emerald-950/25 border border-emerald-700/25 text-emerald-200'
+                        }`}>
+                          {f.hasDosh ? (
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                          )}
+                          <div>
+                            <span className="font-semibold">
+                              {f.doshStatus || (f.hasDosh ? 'दोष चेतावनी' : 'दोष रहित (शुद्ध)')}:
+                            </span>{' '}
+                            <span className="text-slate-300">{f.doshDetail}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
             </TabsContent>
 
             {/* Muhurats Tab */}
@@ -971,9 +1259,9 @@ const PanchangPage = () => {
 
             {/* Finder & Festivals Tab */}
             <TabsContent value="muhuratFinder" className="mt-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Dynamic Muhurat Finder */}
-                <Card className="bg-purple-950/5 border-purple-900/20">
+                <Card className="bg-purple-950/5 border-purple-900/20 lg:col-span-1">
                   <CardHeader>
                     <CardTitle className="text-purple-300 text-sm flex items-center">
                       <CalendarCheck className="mr-2 text-purple-400" />
@@ -997,33 +1285,113 @@ const PanchangPage = () => {
                 </Card>
 
                 {/* Dynamic Festival Calendar */}
-                <Card className="bg-purple-950/5 border-purple-900/20">
-                  <CardHeader>
-                    <CardTitle className="text-purple-300 text-sm flex items-center">
-                      <CalendarCheck className="mr-2 text-amber-500" />
-                      {language === 'en' ? `Festivals & Vrats (${activeYear})` : `मासिक व्रत एवं हिन्दू त्योहार सूची (${activeYear})`}
-                    </CardTitle>
-                    <CardDescription>
-                      {language === 'en'
-                        ? 'Calculated dynamically for any past or future year'
-                        : 'किसी भी भूत या भविष्य के वर्ष के लिए स्वचालित गणना'}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3 text-xs max-h-[430px] overflow-y-auto">
-                    {dynamicFestivals.map((f, idx) => (
-                      <div key={idx} className="flex flex-col border-b border-purple-900/10 pb-3 last:border-b-0 gap-1.5 pt-2">
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="font-bold text-sm text-slate-200">{f.name}</span>
-                          <span className="text-[11px] font-semibold text-amber-400 bg-amber-950/20 px-2 py-0.5 rounded border border-amber-900/30 font-mono shrink-0">{f.date}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-xs gap-2">
-                          <span className="text-slate-400">{f.time} • <span className="text-purple-300">{f.hinduDate}</span></span>
-                          <Badge variant="cosmic" className="text-[10px] px-2 py-0.5 shrink-0">
-                            {f.type}
-                          </Badge>
-                        </div>
+                <Card className="bg-purple-950/5 border-purple-900/20 lg:col-span-2">
+                  <CardHeader className="pb-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <CardTitle className="text-purple-300 text-sm flex items-center">
+                          <CalendarCheck className="mr-2 text-amber-500" />
+                          {language === 'en' ? `Festivals, Vrats & Dosh Status (${activeYear})` : `संपूर्ण व्रत, त्योहार, तिथि समय एवं दोष विवरण (${activeYear})`}
+                        </CardTitle>
+                        <CardDescription className="mt-1">
+                          {language === 'en'
+                            ? 'Exact start-to-end window, Puja/Parana time, and Bhadra/Viddha/Panchak dosh check'
+                            : 'प्रत्येक एकादशी, प्रदोष, चतुर्थी, पंचमी, पूर्णिमा, अमावस्या व प्रमुख पर्व — कब से कब तक और दोष विचार'}
+                        </CardDescription>
                       </div>
-                    ))}
+                      <Badge variant="outline" className="text-[11px] border-amber-500/30 text-amber-300 w-fit shrink-0">
+                        {filteredFestivals.length} व्रत / पर्व
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-2">
+                      {([
+                        { id: 'all', label: 'सभी' },
+                        { id: 'ekadashi', label: 'एकादशी' },
+                        { id: 'pradosh', label: 'त्रयोदशी / प्रदोष' },
+                        { id: 'chaturthi_panchami', label: 'चतुर्थी व पंचमी' },
+                        { id: 'purnima_amavasya', label: 'पूर्णिमा व अमावस्या' },
+                        { id: 'major', label: 'प्रमुख त्योहार' }
+                      ] as const).map(tab => (
+                        <Button
+                          key={tab.id}
+                          type="button"
+                          size="sm"
+                          variant={festivalFilter === tab.id ? 'default' : 'outline'}
+                          onClick={() => setFestivalFilter(tab.id)}
+                          className={`h-7 text-[11px] px-2.5 ${
+                            festivalFilter === tab.id
+                              ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-500'
+                              : 'border-purple-800/40 text-slate-300 hover:bg-purple-950/40'
+                          }`}
+                        >
+                          {tab.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-xs max-h-[650px] overflow-y-auto">
+                    {filteredFestivals.length === 0 ? (
+                      <div className="py-8 text-center text-slate-400">
+                        इस श्रेणी में चयनित माह के लिए कोई पर्व नहीं है।
+                      </div>
+                    ) : (
+                      filteredFestivals.map((f, idx) => (
+                        <div
+                          key={`${f.name}-${f.dayNum}-${idx}`}
+                          className={`flex flex-col rounded-lg border p-3 gap-2 ${
+                            f.hasDosh
+                              ? 'bg-amber-950/15 border-amber-700/35'
+                              : 'bg-purple-950/20 border-purple-900/25'
+                          }`}
+                        >
+                          <div className="flex flex-wrap justify-between items-start gap-2">
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-bold text-sm text-slate-100">{f.name}</span>
+                              <span className="text-[11px] text-purple-300">{f.hinduDate}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                              <span className="text-[11px] font-semibold text-amber-300 bg-amber-950/30 px-2 py-0.5 rounded border border-amber-800/40 font-mono">
+                                {f.date}
+                              </span>
+                              <Badge variant="cosmic" className="text-[10px] px-2 py-0.5">
+                                {f.type}
+                              </Badge>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] bg-black/20 rounded px-2.5 py-2 border border-purple-900/20">
+                            <div>
+                              <span className="text-slate-400">कब से कब तक: </span>
+                              <span className="text-slate-200 font-medium">{f.durationText || f.time}</span>
+                            </div>
+                            {f.pujaWindow && (
+                              <div>
+                                <span className="text-slate-400">पूजन / पारण समय: </span>
+                                <span className="text-emerald-300 font-medium">{f.pujaWindow}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className={`flex items-start gap-2 rounded px-2.5 py-1.5 text-[11px] ${
+                            f.hasDosh
+                              ? 'bg-amber-950/30 border border-amber-600/30 text-amber-200'
+                              : 'bg-emerald-950/25 border border-emerald-700/25 text-emerald-200'
+                          }`}>
+                            {f.hasDosh ? (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            )}
+                            <div>
+                              <span className="font-semibold">
+                                {f.doshStatus || (f.hasDosh ? 'दोष चेतावनी' : 'दोष रहित (शुद्ध)')}:
+                              </span>{' '}
+                              <span className="text-slate-300">{f.doshDetail}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </CardContent>
                 </Card>
               </div>

@@ -281,3 +281,168 @@ export const NEPAL_CITIES: City[] = [
 
 // ─── All Cities (India + Nepal) ───────────────────────────────────────────────
 export const ALL_CITIES: City[] = [...INDIAN_CITIES, ...NEPAL_CITIES];
+
+// ─── Popular Sub-places, Cantonments, Tehsils & Localities within Indian Cities ─
+export const INDIAN_LOCALITIES: City[] = [
+  { name: "Tezpur Cantt", state: "Assam (Tezpur)", lat: 26.6528, lng: 92.7850 },
+  { name: "Kankarbagh", state: "Bihar (Patna)", lat: 25.5983, lng: 85.1611 },
+  { name: "Boring Road", state: "Bihar (Patna)", lat: 25.6161, lng: 85.1155 },
+  { name: "Danapur", state: "Bihar (Patna)", lat: 25.6317, lng: 85.0468 },
+  { name: "Rajendra Nagar", state: "Bihar (Patna)", lat: 25.6030, lng: 85.1623 },
+  { name: "Phulwari Sharif", state: "Bihar (Patna)", lat: 25.5735, lng: 85.0764 },
+  { name: "Patna City (Patna Sahib)", state: "Bihar (Patna)", lat: 25.5961, lng: 85.2286 },
+  { name: "Bihta", state: "Bihar (Patna)", lat: 25.5582, lng: 84.8643 },
+  { name: "Barh", state: "Bihar (Patna)", lat: 25.4778, lng: 85.7097 },
+  { name: "Mokama", state: "Bihar (Patna)", lat: 25.3944, lng: 85.9186 },
+  { name: "Connaught Place", state: "Delhi (New Delhi)", lat: 28.6315, lng: 77.2167 },
+  { name: "Dwarka", state: "Delhi (New Delhi)", lat: 28.5921, lng: 77.0460 },
+  { name: "Rohini", state: "Delhi (New Delhi)", lat: 28.7495, lng: 77.0565 },
+  { name: "Saket", state: "Delhi (New Delhi)", lat: 28.5245, lng: 77.2066 },
+  { name: "Janakpuri", state: "Delhi (New Delhi)", lat: 28.6219, lng: 77.0878 },
+  { name: "Karol Bagh", state: "Delhi (New Delhi)", lat: 28.6514, lng: 77.1907 },
+  { name: "Laxmi Nagar", state: "Delhi (East Delhi)", lat: 28.6304, lng: 77.2773 },
+  { name: "Shahdara", state: "Delhi (East Delhi)", lat: 28.6731, lng: 77.2890 },
+  { name: "Andheri", state: "Maharashtra (Mumbai)", lat: 19.1136, lng: 72.8697 },
+  { name: "Bandra", state: "Maharashtra (Mumbai)", lat: 19.0596, lng: 72.8295 },
+  { name: "Borivali", state: "Maharashtra (Mumbai)", lat: 19.2307, lng: 72.8567 },
+  { name: "Dadar", state: "Maharashtra (Mumbai)", lat: 19.0178, lng: 72.8478 },
+  { name: "Powai", state: "Maharashtra (Mumbai)", lat: 19.1176, lng: 72.9060 },
+  { name: "Kothrud", state: "Maharashtra (Pune)", lat: 18.5074, lng: 73.8077 },
+  { name: "Hinjewadi", state: "Maharashtra (Pune)", lat: 18.5913, lng: 73.7389 },
+  { name: "Indiranagar", state: "Karnataka (Bengaluru)", lat: 12.9784, lng: 77.6408 },
+  { name: "Whitefield", state: "Karnataka (Bengaluru)", lat: 12.9698, lng: 77.7499 },
+  { name: "Koramangala", state: "Karnataka (Bengaluru)", lat: 12.9352, lng: 77.6245 },
+  { name: "Jayanagar", state: "Karnataka (Bengaluru)", lat: 12.9250, lng: 77.5938 },
+  { name: "Banjara Hills", state: "Telangana (Hyderabad)", lat: 17.4156, lng: 78.4347 },
+  { name: "Secunderabad", state: "Telangana (Hyderabad)", lat: 17.4399, lng: 78.4983 },
+  { name: "Kukatpally", state: "Telangana (Hyderabad)", lat: 17.4948, lng: 78.3996 },
+  { name: "T. Nagar", state: "Tamil Nadu (Chennai)", lat: 13.0418, lng: 80.2341 },
+  { name: "Adyar", state: "Tamil Nadu (Chennai)", lat: 13.0012, lng: 80.2565 },
+  { name: "Anna Nagar", state: "Tamil Nadu (Chennai)", lat: 13.0850, lng: 80.2101 },
+  { name: "Salt Lake (Bidhannagar)", state: "West Bengal (Kolkata)", lat: 22.5867, lng: 88.4171 },
+  { name: "New Town", state: "West Bengal (Kolkata)", lat: 22.5816, lng: 88.4775 },
+  { name: "Gomti Nagar", state: "Uttar Pradesh (Lucknow)", lat: 26.8500, lng: 81.0000 },
+  { name: "Hazratganj", state: "Uttar Pradesh (Lucknow)", lat: 26.8489, lng: 80.9462 },
+  { name: "Alambagh", state: "Uttar Pradesh (Lucknow)", lat: 26.8147, lng: 80.9039 },
+  { name: "Lanka", state: "Uttar Pradesh (Varanasi)", lat: 25.2768, lng: 82.9994 },
+  { name: "Sigra", state: "Uttar Pradesh (Varanasi)", lat: 25.3114, lng: 82.9873 },
+  { name: "Sarnath", state: "Uttar Pradesh (Varanasi)", lat: 25.3762, lng: 83.0227 },
+  { name: "Sector 62", state: "Uttar Pradesh (Noida)", lat: 28.6279, lng: 77.3649 },
+  { name: "Malviya Nagar", state: "Rajasthan (Jaipur)", lat: 26.8549, lng: 75.8243 },
+  { name: "Vaishali Nagar", state: "Rajasthan (Jaipur)", lat: 26.9114, lng: 75.7445 },
+  { name: "Vijay Nagar", state: "Madhya Pradesh (Indore)", lat: 22.7533, lng: 75.8937 },
+  { name: "Bairagarh (Sant Hirdaram Nagar)", state: "Madhya Pradesh (Bhopal)", lat: 23.2712, lng: 77.3407 },
+  { name: "Satellite", state: "Gujarat (Ahmedabad)", lat: 23.0260, lng: 72.5070 },
+  { name: "Adajan", state: "Gujarat (Surat)", lat: 21.1959, lng: 72.7933 },
+  { name: "Kankurgachi", state: "West Bengal (Kolkata)", lat: 22.5797, lng: 88.3932 }
+];
+
+function dedupeCities(items: City[]): City[] {
+  const seen = new Set<string>();
+  const out: City[] = [];
+  for (const item of items) {
+    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
+    const key = `${item.name.toLowerCase()}|${item.lat.toFixed(2)}|${item.lng.toFixed(2)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+// Live India-wide sub-place geocoding (supports cities, mohallas, localities, colonies, blocks, tehsils, villages & PIN codes)
+export async function searchIndiaPlacesRemote(query: string, signal?: AbortSignal): Promise<City[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+
+  const results: City[] = [];
+
+  // 1. OpenStreetMap Nominatim (India country-restricted with detailed address hierarchy)
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=10&addressdetails=1&q=${encodeURIComponent(q)}`,
+      { signal, headers: { 'Accept-Language': 'en' } }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const addr = item.address || {};
+          const specific =
+            addr.neighbourhood ||
+            addr.suburb ||
+            addr.quarter ||
+            addr.residential ||
+            addr.hamlet ||
+            addr.isolated_dwelling ||
+            addr.locality ||
+            addr.village ||
+            addr.town ||
+            addr.city_district ||
+            addr.city ||
+            item.name ||
+            item.display_name?.split(',')[0] ||
+            q;
+          const parentCity = addr.city || addr.town || addr.state_district || addr.county || '';
+          const displayName =
+            parentCity && !specific.toLowerCase().includes(parentCity.toLowerCase())
+              ? `${specific}, ${parentCity}`
+              : specific;
+          const stateLabel = addr.state || 'India';
+          results.push({
+            name: displayName.trim(),
+            state: stateLabel,
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon)
+          });
+        }
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
+  // 2. Komoot Photon fallback if Nominatim yielded fewer than 4 matches
+  if (results.length < 4) {
+    try {
+      const res = await fetch(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(q + ' India')}&limit=10&lat=22.5&lon=79.0`,
+        { signal }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const features = Array.isArray(data?.features) ? data.features : [];
+        for (const f of features) {
+          const props = f?.properties || {};
+          const coords = f?.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) continue;
+          const lng = Number(coords[0]);
+          const lat = Number(coords[1]);
+          const inIndia =
+            props.countrycode === 'IN' ||
+            props.country === 'India' ||
+            (lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98);
+          if (!inIndia) continue;
+
+          const specific = props.name || props.locality || props.district || props.city || q;
+          const parentCity = props.city || props.county || props.district || '';
+          const displayName =
+            parentCity && !specific.toLowerCase().includes(parentCity.toLowerCase())
+              ? `${specific}, ${parentCity}`
+              : specific;
+          const stateLabel = props.state || 'India';
+          results.push({
+            name: String(displayName).trim(),
+            state: String(stateLabel),
+            lat,
+            lng
+          });
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+    }
+  }
+
+  return dedupeCities(results).slice(0, 12);
+}

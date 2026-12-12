@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import PageLayout from '@/components/PageLayout';
 import { useTranslation } from '@/hooks/useTranslation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,8 +45,8 @@ import {
 import { FileText, Download, Save, Award, Activity, Calendar, Compass, ShieldAlert, Sparkles, Moon, Sun, ChevronRight, ChevronDown, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { ALL_CITIES } from '@/data/citiesData';
-import { Search } from 'lucide-react';
+import { ALL_CITIES, INDIAN_CITIES, INDIAN_LOCALITIES, City, searchIndiaPlacesRemote } from '@/data/citiesData';
+import { Search, MapPin, LocateFixed, Loader2 } from 'lucide-react';
 
 const VARGA_CHARTS = [
   { id: 1, name: "डी1 - लग्न कुंडली", nameEn: "D1 - Lagna Chart" },
@@ -77,8 +77,98 @@ export const KundaliPage: React.FC = () => {
     birthPlace: 'Delhi'
   });
 
-  const [citySearch, setCitySearch] = useState("Delhi");
+  const [selectedCityObj, setSelectedCityObj] = useState<City>(
+    () => INDIAN_CITIES.find(c => c.name === 'Delhi') || ALL_CITIES[0]
+  );
+  const [citySearch, setCitySearch] = useState("Delhi, Delhi");
+  const [isEditingCity, setIsEditingCity] = useState(false);
   const [showCityDropdown, setShowCityDropdown] = useState(false);
+  const [remoteCities, setRemoteCities] = useState<City[]>([]);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
+  const [isLocatingGPS, setIsLocatingGPS] = useState(false);
+
+  const localCityMatches = React.useMemo(() => {
+    const q = isEditingCity ? citySearch.trim().toLowerCase() : '';
+    if (!q) return INDIAN_CITIES;
+    return [...ALL_CITIES, ...INDIAN_LOCALITIES].filter(city =>
+      city.name.toLowerCase().includes(q) ||
+      city.state.toLowerCase().includes(q)
+    );
+  }, [citySearch, isEditingCity]);
+
+  useEffect(() => {
+    if (!isEditingCity) {
+      setRemoteCities([]);
+      return;
+    }
+    const q = citySearch.trim();
+    if (q.length < 2) {
+      setRemoteCities([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingRemote(true);
+      try {
+        const mapped = await searchIndiaPlacesRemote(q, controller.signal);
+        setRemoteCities(mapped);
+      } catch {
+        // Ignore abort / offline fallback
+      } finally {
+        setIsSearchingRemote(false);
+      }
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [citySearch, isEditingCity]);
+
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error(language === 'en' ? 'Geolocation not supported' : 'ब्राउज़र लोकेशन उपलब्ध नहीं है');
+      return;
+    }
+    setIsLocatingGPS(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(4));
+        const lng = Number(pos.coords.longitude.toFixed(4));
+        let cityName = 'Current Location';
+        let stateName = 'India';
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const addr = data.address || {};
+            const specific = addr.neighbourhood || addr.suburb || addr.village || addr.town || addr.city || cityName;
+            const parent = addr.city || addr.town || addr.state_district || '';
+            cityName = parent && specific.toLowerCase() !== parent.toLowerCase() ? `${specific}, ${parent}` : specific;
+            stateName = addr.state || stateName;
+          }
+        } catch {
+          // Keep coordinates label
+        }
+        const gpsCity: City = { name: cityName, state: stateName, lat, lng };
+        setSelectedCityObj(gpsCity);
+        setFormData(prev => ({ ...prev, birthPlace: gpsCity.name }));
+        setCitySearch(`${gpsCity.name}, ${gpsCity.state}`);
+        setIsEditingCity(false);
+        setShowCityDropdown(false);
+        setIsLocatingGPS(false);
+        toast.success(language === 'en' ? `Location set to ${cityName}` : `जन्म स्थान सेट: ${cityName}, ${stateName}`);
+      },
+      () => {
+        setIsLocatingGPS(false);
+        toast.error(language === 'en' ? 'Could not access GPS location' : 'लोकेशन प्राप्त नहीं हो सकी');
+      },
+      { timeout: 8000 }
+    );
+  };
 
   const [generatedData, setGeneratedData] = useState<any>(null);
   const [selectedVarga2, setSelectedVarga2] = useState<number>(9); // Default D9 Navamsa
@@ -133,14 +223,50 @@ export const KundaliPage: React.FC = () => {
     setFormData({ ...formData, [name]: value });
   };
 
-  const handleGenerate = (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name || !formData.birthDate || !formData.birthTime) {
       toast.error(language === 'en' ? "Please fill in all details." : "कृपया सभी विवरण भरें।");
       return;
     }
 
-    const city = ALL_CITIES.find(c => c.name === formData.birthPlace) || ALL_CITIES[0];
+    const qPlace = citySearch.trim();
+    const qLower = qPlace.toLowerCase();
+    const formattedSelected = `${selectedCityObj.name}, ${selectedCityObj.state}`.toLowerCase();
+    let city: City = selectedCityObj;
+
+    if (qPlace && qLower !== selectedCityObj.name.toLowerCase() && qLower !== formattedSelected) {
+      const localMatch = [...ALL_CITIES, ...INDIAN_LOCALITIES].find(
+        c => c.name.toLowerCase() === qLower || `${c.name}, ${c.state}`.toLowerCase() === qLower
+      );
+      if (localMatch) {
+        city = localMatch;
+        setSelectedCityObj(localMatch);
+        setFormData(prev => ({ ...prev, birthPlace: localMatch.name }));
+      } else {
+        const remoteMatch = remoteCities.find(
+          c => c.name.toLowerCase() === qLower || `${c.name}, ${c.state}`.toLowerCase() === qLower
+        ) || remoteCities[0];
+        if (remoteMatch) {
+          city = remoteMatch;
+          setSelectedCityObj(remoteMatch);
+          setFormData(prev => ({ ...prev, birthPlace: remoteMatch.name }));
+          setCitySearch(`${remoteMatch.name}, ${remoteMatch.state}`);
+        } else if (qPlace.length >= 2) {
+          try {
+            const liveMatches = await searchIndiaPlacesRemote(qPlace);
+            if (liveMatches.length > 0) {
+              city = liveMatches[0];
+              setSelectedCityObj(liveMatches[0]);
+              setFormData(prev => ({ ...prev, birthPlace: liveMatches[0].name }));
+              setCitySearch(`${liveMatches[0].name}, ${liveMatches[0].state}`);
+            }
+          } catch {
+            // Keep selected city fallback if offline
+          }
+        }
+      }
+    }
     const [bYear, bMonth, bDay] = formData.birthDate.split('-').map(Number);
     const bDate = new Date(bYear, (bMonth || 1) - 1, bDay || 1);
     bDate.setFullYear(bYear);
@@ -428,7 +554,7 @@ export const KundaliPage: React.FC = () => {
 
                   <div className="relative z-50">
                     <label className="text-sm font-medium mb-1 block">
-                      {language === 'en' ? 'Birth Place (City)' : 'जन्म स्थान (शहर)'}
+                      {language === 'en' ? 'Birth Place (City / Area / Village)' : 'जन्म स्थान (शहर / मोहल्ला / कस्बा / गाँव)'}
                     </label>
                     <div className="relative">
                       <div className="flex items-center bg-black/35 border border-purple-900/40 rounded-md px-3 py-2">
@@ -437,45 +563,87 @@ export const KundaliPage: React.FC = () => {
                           type="text"
                           value={citySearch}
                           onChange={(e) => {
+                            setIsEditingCity(true);
                             setCitySearch(e.target.value);
                             setShowCityDropdown(true);
                           }}
-                          onFocus={() => setShowCityDropdown(true)}
-                          onBlur={() => {
-                            setTimeout(() => setShowCityDropdown(false), 250);
+                          onFocus={() => {
+                            setIsEditingCity(false);
+                            setShowCityDropdown(true);
                           }}
-                          placeholder={language === 'en' ? "Search city..." : "शहर खोजें..."}
+                          onBlur={() => {
+                            setTimeout(() => {
+                              setShowCityDropdown(false);
+                              setIsEditingCity(false);
+                              setCitySearch(`${selectedCityObj.name}, ${selectedCityObj.state}`);
+                            }, 250);
+                          }}
+                          placeholder={language === 'en' ? "City, area, village or PIN..." : "शहर, मोहल्ला, कस्बा या गाँव खोजें..."}
                           className="bg-transparent border-0 outline-none p-0 text-sm w-full focus-visible:ring-0 focus-visible:ring-offset-0 h-5 text-slate-100"
                         />
+                        <button
+                          type="button"
+                          onClick={handleUseCurrentLocation}
+                          title={language === 'en' ? "Use current GPS location" : "वर्तमान GPS स्थान चुनें"}
+                          className="ml-1 text-purple-400 hover:text-purple-200 p-0.5 rounded shrink-0"
+                        >
+                          {isLocatingGPS ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />}
+                        </button>
                       </div>
                       {showCityDropdown && (
-                        <div className="absolute left-0 right-0 mt-1 bg-purple-950 border border-purple-900/60 rounded-md shadow-lg max-h-[180px] overflow-y-auto z-50 divide-y divide-purple-900/20">
-                          {ALL_CITIES.filter(city =>
-                            city.name.toLowerCase().includes(citySearch.toLowerCase()) ||
-                            city.state.toLowerCase().includes(citySearch.toLowerCase())
-                          ).length > 0 ? (
-                            ALL_CITIES.filter(city =>
-                              city.name.toLowerCase().includes(citySearch.toLowerCase()) ||
-                              city.state.toLowerCase().includes(citySearch.toLowerCase())
-                            ).map(city => (
-                              <button
-                                type="button"
-                                key={`${city.name}-${city.state}`}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => {
-                                  handleSelectChange('birthPlace', city.name);
-                                  setCitySearch(city.name);
-                                  setShowCityDropdown(false);
-                                }}
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-purple-900/40 text-slate-200 transition-colors flex justify-between items-center"
-                              >
-                                <span className="font-medium">{city.name}</span>
-                                <span className="text-[10px] text-purple-400 font-semibold">{city.state}</span>
-                              </button>
-                            ))
-                          ) : (
+                        <div className="absolute left-0 right-0 mt-1 bg-purple-950/95 border border-purple-900/60 rounded-md shadow-lg max-h-[240px] overflow-y-auto z-50 divide-y divide-purple-900/20">
+                          {localCityMatches.map(city => (
+                            <button
+                              type="button"
+                              key={`${city.name}-${city.state}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setSelectedCityObj(city);
+                                handleSelectChange('birthPlace', city.name);
+                                setCitySearch(`${city.name}, ${city.state}`);
+                                setIsEditingCity(false);
+                                setShowCityDropdown(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 text-xs hover:bg-purple-900/40 transition-colors flex justify-between items-center ${
+                                selectedCityObj.name === city.name && selectedCityObj.state === city.state
+                                  ? 'bg-purple-900/50 text-amber-300'
+                                  : 'text-slate-200'
+                              }`}
+                            >
+                              <span className="font-medium">{city.name}</span>
+                              <span className="text-[10px] text-purple-400 font-semibold">{city.state}</span>
+                            </button>
+                          ))}
+                          {isSearchingRemote && (
+                            <div className="p-2 text-[11px] text-purple-300 flex items-center justify-center gap-1.5">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              {language === 'en' ? 'Searching across India...' : 'भारत में स्थान खोज रहे हैं...'}
+                            </div>
+                          )}
+                          {remoteCities.map((city, i) => (
+                            <button
+                              type="button"
+                              key={`remote-${city.name}-${i}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setSelectedCityObj(city);
+                                handleSelectChange('birthPlace', city.name);
+                                setCitySearch(`${city.name}, ${city.state}`);
+                                setIsEditingCity(false);
+                                setShowCityDropdown(false);
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs hover:bg-purple-900/40 text-emerald-200 transition-colors flex justify-between items-center"
+                            >
+                              <span className="font-medium flex items-center gap-1">
+                                <MapPin className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                {city.name}
+                              </span>
+                              <span className="text-[10px] text-emerald-400 font-semibold">{city.state}</span>
+                            </button>
+                          ))}
+                          {localCityMatches.length === 0 && !isSearchingRemote && remoteCities.length === 0 && (
                             <div className="p-2 text-xs text-muted-foreground text-center">
-                              {language === 'en' ? "No cities found" : "कोई शहर नहीं मिला"}
+                              {language === 'en' ? "Type 2+ letters to search any Indian place" : "भारत के किसी भी छोटे स्थान के लिए 2+ अक्षर लिखें"}
                             </div>
                           )}
                         </div>

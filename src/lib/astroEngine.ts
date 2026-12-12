@@ -1933,6 +1933,13 @@ export function generateSankalpaMantra(date: Date, locationName: string, panchan
   return `ॐ विष्णुर्विष्णुर्विष्णुः श्रीमद्भगवतो महापुरुषस्य विष्णोराज्ञया प्रवर्तमानस्य अद्य ब्रह्मणो द्वितीये परार्धे श्वेतवाराहकल्पे वैवस्वतमन्वन्तरे अष्टाविंशतितमे कलियुगे कलिप्रथमचरणे भूर्लोके जम्बूद्वीपे भारतवर्षे आर्यावर्तान्तर्गतैकदेशे ${locationName || 'पटना'} क्षेत्रे कलि संवत् ${kaliYear}, विक्रम संवत् ${panchang.vikramSamvat} शक संवत् ${panchang.shakaSamvat} नाम संवत्सरे, ${ayanText}, ${rituText}, महामंगलप्रदे ${panchang.lunarMonth} मासे, ${pakshaText}, ${panchang.tithi} तिथौ, ${panchang.vaar} वासरे, ${panchang.nakshatra} नक्षत्रे, ${panchang.yoga} योगे, ${panchang.karana} करणे, अमुक गोत्रोत्पन्नस्य ${name} नाम धारकस्य अहम् मम कायिक वाचिक मानसिक सकल पापनिवारणार्थं श्रुतिस्मृतिपुराणोक्त फलप्राप्त्यर्थं श्री नवग्रह कृपा प्राप्त्यर्थं संकल्पं करिष्यामि।`;
 }
 
+export type FestivalCategory =
+  | 'ekadashi'
+  | 'pradosh'
+  | 'chaturthi_panchami'
+  | 'purnima_amavasya'
+  | 'major';
+
 export interface DynamicFestivalItem {
   name: string;
   date: string;
@@ -1940,6 +1947,14 @@ export interface DynamicFestivalItem {
   time: string;
   type: string;
   hinduDate: string;
+  category?: FestivalCategory;
+  startTime?: string;
+  endTime?: string;
+  durationText?: string;
+  pujaWindow?: string;
+  hasDosh?: boolean;
+  doshStatus?: string;
+  doshDetail?: string;
 }
 
 const GREGORIAN_MONTHS_HI = [
@@ -1947,10 +1962,294 @@ const GREGORIAN_MONTHS_HI = [
   "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"
 ];
 
+const HINDI_WEEKDAY_SHORT = [
+  "रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार"
+];
+
+const SHUKLA_EKADASHI_NAMES: Record<number, string> = {
+  0: "कामदा एकादशी",
+  1: "मोहिनी एकादशी",
+  2: "निर्जला (भीमसेनी) एकादशी",
+  3: "देवशयनी एकादशी",
+  4: "श्रावण पुत्रदा (पवित्रा) एकादशी",
+  5: "परिवर्तिनी (पद्मा) एकादशी",
+  6: "पापांकुशा एकादशी",
+  7: "देवउठनी (प्रबोधिनी) एकादशी",
+  8: "मोक्षदा एकादशी / गीता जयंती",
+  9: "पौष पुत्रदा एकादशी",
+  10: "जया (भैमी) एकादशी",
+  11: "आमलकी (रंगभरी) एकादशी"
+};
+
+const KRISHNA_EKADASHI_NAMES: Record<number, string> = {
+  0: "पापमोचिनी एकादशी",
+  1: "वरूथिनी एकादशी",
+  2: "अचला (अपरा) एकादशी",
+  3: "योगिनी एकादशी",
+  4: "कामिका एकादशी",
+  5: "अजा एकादशी",
+  6: "इन्दिरा एकादशी",
+  7: "रमा एकादशी",
+  8: "उत्पन्ना एकादशी",
+  9: "सफला एकादशी",
+  10: "षटतिला एकादशी",
+  11: "विजया एकादशी"
+};
+
+const SANKASHTI_CHATURTHI_NAMES: Record<number, string> = {
+  0: "भालचन्द्र संकष्टी चतुर्थी",
+  1: "विकट संकष्टी चतुर्थी",
+  2: "एकदन्त संकष्टी चतुर्थी",
+  3: "गजानन संकष्टी चतुर्थी",
+  4: "हेरम्ब संकष्टी चतुर्थी (बहुला चौथ)",
+  5: "विघ्नराज संकष्टी चतुर्थी",
+  6: "वक्रतुण्ड संकष्टी चतुर्थी",
+  7: "करवा चौथ / संकष्टी चतुर्थी",
+  8: "गणाधिप संकष्टी चतुर्थी",
+  9: "अखुरथ संकष्टी चतुर्थी",
+  10: "सकट चौथ (तिलकुट संकष्टी चतुर्थी)",
+  11: "द्विजप्रिय संकष्टी चतुर्थी"
+};
+
+const PURNIMA_NAMES: Record<number, string> = {
+  0: "चैत्र पूर्णिमा / हनुमान जयंती",
+  1: "बुद्ध पूर्णिमा / वैशाख पूर्णिमा",
+  2: "वट पूर्णिमा / ज्येष्ठ पूर्णिमा",
+  3: "गुरु पूर्णिमा (व्यास पूजा)",
+  4: "श्रावणी पूर्णिमा / रक्षा बंधन",
+  5: "भाद्रपद पूर्णिमा (प्रोष्ठपदी / श्राद्ध प्रारंभ)",
+  6: "आश्विन पूर्णिमा (स्नान-दान एवं व्रत)",
+  7: "कार्तिक पूर्णिमा / देव दीपावली",
+  8: "मार्गशीर्ष पूर्णिमा (स्नान-दान एवं व्रत)",
+  9: "पौष पूर्णिमा (माघ स्नान प्रारंभ)",
+  10: "माघ पूर्णिमा (माघी स्नान महापर्व)",
+  11: "फाल्गुन पूर्णिमा (वसन्तोत्सव)"
+};
+
+const AMAVASYA_SPECIAL_NAMES: Record<number, string> = {
+  2: "वट सावित्री व्रत / ज्येष्ठ अमावस्या (शनि जयंती)",
+  4: "हरियाली अमावस्या",
+  5: "पिठोरी (कुशग्रहणी) अमावस्या",
+  6: "सर्वपितृ अमावस्या (महालय विसर्जन)",
+  7: "कार्तिक अमावस्या / दीपावली",
+  10: "मौनी अमावस्या (माघी महापर्व)"
+};
+
 function getDaysInMonthSafe(year: number, monthIndex: number): number {
   const dt = new Date(0);
   dt.setUTCFullYear(year, monthIndex + 1, 0);
   return dt.getUTCDate();
+}
+
+function formatFestivalDateTime(baseDt: Date, minutesFromMidnight: number): string {
+  const rounded = Math.round(minutesFromMidnight);
+  const dayShift = Math.floor(rounded / 1440);
+  const normMin = ((rounded % 1440) + 1440) % 1440;
+  const targetDt = new Date(baseDt.getTime() + dayShift * 86400000);
+  return `${targetDt.getDate()} ${GREGORIAN_MONTHS_HI[targetDt.getMonth()]} ${formatMinutesTo12HourTime(normMin)}`;
+}
+
+function getTithiBoundaryWindow(
+  baseDt: Date,
+  targetTithiIdx: number,
+  approxMinInDay: number,
+  system: PanchangSystem
+): { startMin: number; endMin: number; startStr: string; endStr: string; durationText: string } {
+  const tAt = (min: number) => Math.floor(getNirayanaAtJD(getJulianDateIST(baseDt, 0, min), system).diff / 12) % 30;
+
+  let refMin = approxMinInDay;
+  if (tAt(refMin) !== targetTithiIdx) {
+    for (let offset = 15; offset <= 960; offset += 15) {
+      if (tAt(approxMinInDay + offset) === targetTithiIdx) {
+        refMin = approxMinInDay + offset;
+        break;
+      }
+      if (tAt(approxMinInDay - offset) === targetTithiIdx) {
+        refMin = approxMinInDay - offset;
+        break;
+      }
+    }
+  }
+
+  let startMin = refMin - 1440;
+  for (let m = refMin - 30; m >= refMin - 2400; m -= 30) {
+    if (tAt(m) !== targetTithiIdx) {
+      let low = m;
+      let high = m + 30;
+      for (let i = 0; i < 14; i++) {
+        const mid = (low + high) / 2;
+        if (tAt(mid) === targetTithiIdx) high = mid;
+        else low = mid;
+      }
+      startMin = (low + high) / 2;
+      break;
+    }
+  }
+
+  let endMin = refMin + 1440;
+  for (let m = refMin + 30; m <= refMin + 2400; m += 30) {
+    if (tAt(m) !== targetTithiIdx) {
+      let low = m - 30;
+      let high = m;
+      for (let i = 0; i < 14; i++) {
+        const mid = (low + high) / 2;
+        if (tAt(mid) === targetTithiIdx) low = mid;
+        else high = mid;
+      }
+      endMin = (low + high) / 2;
+      break;
+    }
+  }
+
+  const startStr = formatFestivalDateTime(baseDt, startMin);
+  const endStr = formatFestivalDateTime(baseDt, endMin);
+  return {
+    startMin,
+    endMin,
+    startStr,
+    endStr,
+    durationText: `${startStr} से ${endStr} तक`
+  };
+}
+
+function inspectVratDosh(
+  baseDt: Date,
+  startMin: number,
+  endMin: number,
+  system: PanchangSystem,
+  pujaStartMin?: number,
+  pujaEndMin?: number
+) {
+  const isBhadraAt = (min: number) => {
+    const kIdx = Math.floor(getNirayanaAtJD(getJulianDateIST(baseDt, 0, min), system).diff / 6) % 60;
+    return getKaranaNameFromHalfTithi(kIdx).includes('विष्टि');
+  };
+
+  let bhadraEntry: number | null = null;
+  let bhadraExit: number | null = null;
+
+  for (let m = startMin + 10; m < endMin - 5; m += 20) {
+    if (isBhadraAt(m)) {
+      let low = Math.max(startMin, m - 20);
+      let high = m;
+      if (!isBhadraAt(low)) {
+        for (let i = 0; i < 12; i++) {
+          const mid = (low + high) / 2;
+          if (isBhadraAt(mid)) high = mid;
+          else low = mid;
+        }
+        bhadraEntry = (low + high) / 2;
+      } else {
+        bhadraEntry = startMin;
+      }
+
+      let exitFound = endMin;
+      for (let e = m + 20; e <= endMin + 180; e += 20) {
+        if (!isBhadraAt(e)) {
+          let eLow = e - 20;
+          let eHigh = e;
+          for (let i = 0; i < 12; i++) {
+            const mid = (eLow + eHigh) / 2;
+            if (isBhadraAt(mid)) eLow = mid;
+            else eHigh = mid;
+          }
+          exitFound = Math.min(endMin, (eLow + eHigh) / 2);
+          break;
+        }
+      }
+      bhadraExit = exitFound;
+      break;
+    }
+  }
+
+  let vaasLabel = '';
+  let isEarthBhadra = false;
+  if (bhadraEntry !== null && bhadraExit !== null) {
+    const midB = (bhadraEntry + bhadraExit) / 2;
+    const moonSignB = Math.floor(getNirayanaAtJD(getJulianDateIST(baseDt, 0, midB), system).moonL / 30) % 12;
+    if ([3, 4, 10, 11].includes(moonSignB)) {
+      isEarthBhadra = true;
+      vaasLabel = 'मृत्युलोक (पृथ्वी वास — अशुभ)';
+    } else if ([0, 1, 2, 7].includes(moonSignB)) {
+      vaasLabel = 'स्वर्ग वास (न्यून दोष)';
+    } else {
+      vaasLabel = 'पाताल वास (न्यून दोष)';
+    }
+  }
+
+  const bhadraOverlapsPuja =
+    bhadraEntry !== null &&
+    bhadraExit !== null &&
+    pujaStartMin !== undefined &&
+    pujaEndMin !== undefined &&
+    Math.max(bhadraEntry, pujaStartMin) < Math.min(bhadraExit, pujaEndMin);
+
+  // Panchak check across the main daylight/puja portion
+  const sampleMins = [startMin + 60, (startMin + endMin) / 2, endMin - 60];
+  let hasPanchak = false;
+  for (const sm of sampleMins) {
+    if (getNirayanaAtJD(getJulianDateIST(baseDt, 0, sm), system).moonL >= 300) {
+      hasPanchak = true;
+      break;
+    }
+  }
+  const weekday = baseDt.getDay();
+  const panchakType =
+    weekday === 0 ? 'रोग पंचक' :
+    weekday === 1 ? 'राज पंचक' :
+    weekday === 2 ? 'अग्नि पंचक' :
+    weekday === 5 ? 'चोर पंचक' :
+    weekday === 6 ? 'मृत्यु पंचक' : 'सामान्य पंचक';
+
+  return {
+    hasBhadra: bhadraEntry !== null && bhadraExit !== null,
+    bhadraStartStr: bhadraEntry !== null ? formatFestivalDateTime(baseDt, bhadraEntry) : '',
+    bhadraEndStr: bhadraExit !== null ? formatFestivalDateTime(baseDt, bhadraExit) : '',
+    bhadraEntry,
+    bhadraExit,
+    isEarthBhadra,
+    vaasLabel,
+    bhadraOverlapsPuja,
+    hasPanchak,
+    panchakType
+  };
+}
+
+function buildStandardDoshInfo(
+  dosh: ReturnType<typeof inspectVratDosh>,
+  baseNote: string,
+  bhadraCriticalForPuja: boolean = false
+): { hasDosh: boolean; doshStatus: string; doshDetail: string } {
+  const notes: string[] = [];
+  let hasDosh = false;
+
+  if (dosh.hasBhadra) {
+    const overlapFlag = bhadraCriticalForPuja || dosh.bhadraOverlapsPuja;
+    if (overlapFlag) {
+      hasDosh = true;
+      notes.push(`भद्रा (विष्टि करण) दोष: ${dosh.bhadraStartStr} से ${dosh.bhadraEndStr} तक (${dosh.vaasLabel})। भद्रा काल समाप्त होने के पश्चात ही मुख्य कर्म/पूजा करें।`);
+    } else {
+      notes.push(`आंशिक भद्रा: ${dosh.bhadraStartStr} से ${dosh.bhadraEndStr} तक (${dosh.vaasLabel}) — मुख्य पूजा काल भद्रा से मुक्त है।`);
+    }
+  }
+
+  if (dosh.hasPanchak) {
+    notes.push(`${dosh.panchakType} प्रभाव (कुंभ/मीन चंद्र) — नित्य व्रत/पूजन में कोई बाधा नहीं, सकाम या वर्जित कर्म टालें।`);
+  }
+
+  if (notes.length === 0) {
+    return {
+      hasDosh: false,
+      doshStatus: 'दोष रहित (शुद्ध)',
+      doshDetail: `${baseNote} भद्रा व मुख्य दोषों से पूर्णतः मुक्त, निर्विघ्न व्रत-पूजन करें।`
+    };
+  }
+
+  return {
+    hasDosh,
+    doshStatus: hasDosh ? 'भद्रा दोष चेतावनी' : (dosh.hasPanchak ? `शुद्ध व्रत (${dosh.panchakType} योग)` : 'आंशिक भद्रा (पूजन शुद्ध)'),
+    doshDetail: notes.join(' ')
+  };
 }
 
 // Dynamic Festivals & Vrats calculator for ANY year and ANY month
@@ -1977,20 +2276,30 @@ export function getDynamicFestivalsForMonth(
     dt.setHours(12, 0, 0, 0);
     const solar = calculateSunriseSunset(dt, latitude, longitude);
     const jdSr = getJulianDateIST(dt, 0, solar.sunriseRaw);
+    const jdArun = getJulianDateIST(dt, 0, solar.sunriseRaw - 96);
+    const jdNoon = getJulianDateIST(dt, 0, (solar.sunriseRaw + solar.sunsetRaw) / 2);
     const jdPradosh = getJulianDateIST(dt, 0, solar.sunsetRaw + 30);
-    const jdNishita = getJulianDateIST(dt, 0, solar.sunsetRaw + (1440 - (solar.sunsetRaw - solar.sunriseRaw)) / 2);
+    const jdEvening = getJulianDateIST(dt, 0, solar.sunsetRaw + 90);
+    const midNightMin = solar.sunsetRaw + (1440 - (solar.sunsetRaw - solar.sunriseRaw)) / 2;
+    const jdNishita = getJulianDateIST(dt, 0, midNightMin);
 
     const nextDt = new Date(dt.getTime() + 86400000);
     const nextSolar = calculateSunriseSunset(nextDt, latitude, longitude);
     const jdNextSr = getJulianDateIST(nextDt, 0, nextSolar.sunriseRaw);
 
     const posSr = getNirayanaAtJD(jdSr, system);
+    const posArun = getNirayanaAtJD(jdArun, system);
+    const posNoon = getNirayanaAtJD(jdNoon, system);
     const posPr = getNirayanaAtJD(jdPradosh, system);
+    const posEv = getNirayanaAtJD(jdEvening, system);
     const posNi = getNirayanaAtJD(jdNishita, system);
     const posNextSr = getNirayanaAtJD(jdNextSr, system);
 
     const tIdxSr = Math.floor(posSr.diff / 12) % 30;
+    const tIdxArun = Math.floor(posArun.diff / 12) % 30;
+    const tIdxNoon = Math.floor(posNoon.diff / 12) % 30;
     const tIdxPr = Math.floor(posPr.diff / 12) % 30;
+    const tIdxEv = Math.floor(posEv.diff / 12) % 30;
     const tIdxNi = Math.floor(posNi.diff / 12) % 30;
     const tIdxNextSr = Math.floor(posNextSr.diff / 12) % 30;
 
@@ -1999,37 +2308,182 @@ export function getDynamicFestivalsForMonth(
 
     const paksha: 'Shukla' | 'Krishna' = tIdxSr >= 15 ? 'Krishna' : 'Shukla';
     const lunarSr = getLunarMonthDetails(jdSr, paksha, system);
-    const mAmanta = lunarSr.amantaIndex; // 0=Chaitra .. 11=Phalguna
     const mPurnimanta = lunarSr.purnimantaIndex;
     const pakshaHi = paksha === 'Shukla' ? 'शुक्ल' : 'कृष्ण';
-    const tithiNumSr = (tIdxSr % 15) + 1;
-    const dateLabel = `${day} ${GREGORIAN_MONTHS_HI[monthIndex]} ${year}`;
+    const weekday = dt.getDay();
+    const weekdayHi = HINDI_WEEKDAY_SHORT[weekday];
+    const dateLabel = `${day} ${GREGORIAN_MONTHS_HI[monthIndex]} ${year} (${weekdayHi})`;
     const hinduLabel = `${lunarSr.purnimantaName} ${pakshaHi} पक्ष`;
+    const noonMin = (solar.sunriseRaw + solar.sunsetRaw) / 2;
 
-    // 1. Sankranti check (Sun changes sign between today sunrise and tomorrow sunrise)
+    // Helper to build a lunar festival/vrat with exact Tithi Start->End + Dosh diagnostics
+    const makeLunarEntry = (
+      tIdx: number,
+      approxMin: number,
+      opts: {
+        name: string;
+        type: string;
+        category: FestivalCategory;
+        hinduDate: string;
+        pujaWindow: string;
+        pujaStartMin?: number;
+        pujaEndMin?: number;
+        bhadraCritical?: boolean;
+        baseDoshNote?: string;
+        extraDoshOverride?: { hasDosh: boolean; doshStatus: string; doshDetail: string };
+      }
+    ): DynamicFestivalItem => {
+      const win = getTithiBoundaryWindow(dt, tIdx, approxMin, system);
+      const dosh = inspectVratDosh(dt, win.startMin, win.endMin, system, opts.pujaStartMin, opts.pujaEndMin);
+      const dInfo = opts.extraDoshOverride || buildStandardDoshInfo(dosh, opts.baseDoshNote || `${opts.hinduDate} तिथि शुद्ध है।`, !!opts.bhadraCritical);
+      return {
+        name: opts.name,
+        date: dateLabel,
+        dayNum: day,
+        time: win.durationText,
+        type: opts.type,
+        hinduDate: opts.hinduDate,
+        category: opts.category,
+        startTime: win.startStr,
+        endTime: win.endStr,
+        durationText: win.durationText,
+        pujaWindow: opts.pujaWindow,
+        hasDosh: dInfo.hasDosh,
+        doshStatus: dInfo.doshStatus,
+        doshDetail: dInfo.doshDetail
+      };
+    };
+
+    // 1. Indian National & Fixed Cultural Days
+    if (monthIndex === 0 && day === 13) {
+      addFest('nat-lohri', {
+        name: "लोहड़ी पर्व",
+        date: dateLabel,
+        dayNum: day,
+        time: `${day} जनवरी सायं प्रदोष से रात्रि तक`,
+        type: "भारतीय लोक पर्व",
+        hinduDate: hinduLabel,
+        category: 'major',
+        startTime: `${day} जनवरी ${solar.sunset}`,
+        endTime: `${day} जनवरी रात्रि 10:30 PM`,
+        durationText: `सूर्यास्त ${solar.sunset} से रात्रि लोहड़ी दहन`,
+        pujaWindow: `लोहड़ी अग्नि प्रज्वलन: ${solar.sunset} से रात्रि 08:30 PM`,
+        hasDosh: false,
+        doshStatus: "दोष रहित (शुद्ध)",
+        doshDetail: "मकर संक्रांति की पूर्व संध्या पर मनाया जाने वाला पावन कृषि एवं लोक पर्व।"
+      });
+    }
+    if (monthIndex === 0 && day === 26) {
+      addFest('nat-republic-day', {
+        name: "गणतंत्र दिवस (Republic Day)",
+        date: dateLabel,
+        dayNum: day,
+        time: "26 जनवरी प्रातः 08:00 AM से दिनभर",
+        type: "राष्ट्रीय पर्व",
+        hinduDate: hinduLabel,
+        category: 'major',
+        startTime: "26 जनवरी 08:00 AM",
+        endTime: "26 जनवरी 06:00 PM",
+        durationText: "26 जनवरी संपूर्ण दिवस",
+        pujaWindow: "ध्वजारोहण: प्रातः 08:00 AM - 10:00 AM",
+        hasDosh: false,
+        doshStatus: "राष्ट्रीय महापर्व",
+        doshDetail: "भारत का संवैधानिक राष्ट्रीय दिवस — कोई तिथि/भद्रा दोष लागू नहीं होता।"
+      });
+    }
+    if (monthIndex === 7 && day === 15) {
+      addFest('nat-independence-day', {
+        name: "स्वतंत्रता दिवस (Independence Day)",
+        date: dateLabel,
+        dayNum: day,
+        time: "15 अगस्त प्रातः 07:30 AM से दिनभर",
+        type: "राष्ट्रीय पर्व",
+        hinduDate: hinduLabel,
+        category: 'major',
+        startTime: "15 अगस्त 07:30 AM",
+        endTime: "15 अगस्त 06:00 PM",
+        durationText: "15 अगस्त संपूर्ण दिवस",
+        pujaWindow: "ध्वजारोहण: प्रातः 07:30 AM - 09:30 AM",
+        hasDosh: false,
+        doshStatus: "राष्ट्रीय महापर्व",
+        doshDetail: "भारत का राष्ट्रीय स्वतंत्रता दिवस — कोई तिथि/भद्रा दोष लागू नहीं होता।"
+      });
+    }
+    if (monthIndex === 9 && day === 2) {
+      addFest('nat-gandhi-jayanti', {
+        name: "गांधी जयंती एवं शास्त्री जयंती",
+        date: dateLabel,
+        dayNum: day,
+        time: "2 अक्टूबर प्रातः से सायं तक",
+        type: "राष्ट्रीय पर्व",
+        hinduDate: hinduLabel,
+        category: 'major',
+        startTime: "2 अक्टूबर 07:00 AM",
+        endTime: "2 अक्टूबर 06:00 PM",
+        durationText: "2 अक्टूबर संपूर्ण दिवस",
+        pujaWindow: "प्रार्थना सभा: प्रातः 08:00 AM - 11:00 AM",
+        hasDosh: false,
+        doshStatus: "राष्ट्रीय पर्व",
+        doshDetail: "महात्मा गांधी एवं लाल बहादुर शास्त्री जन्मदिवस — राष्ट्रीय स्मरण दिवस।"
+      });
+    }
+
+    // 2. Sankranti check (exact ingress minute + Punyakaal)
     if (sunSignNextSr !== sunSignSr) {
-      const sankrantiNames: Record<number, { name: string; type: string }> = {
-        9: { name: "मकर संक्रांति / उत्तरायण", type: "महा पर्व" },
-        0: { name: "मेष संक्रांति (सतुआन / बैसाखी)", type: "संक्रांति" },
+      let lowMin = solar.sunriseRaw;
+      let highMin = solar.sunriseRaw + 1440;
+      for (let i = 0; i < 14; i++) {
+        const mid = (lowMin + highMin) / 2;
+        const sMid = Math.floor(getNirayanaAtJD(getJulianDateIST(dt, 0, mid), system).sunL / 30) % 12;
+        if (sMid === sunSignSr) lowMin = mid;
+        else highMin = mid;
+      }
+      const ingressMin = (lowMin + highMin) / 2;
+      const ingressDtShift = Math.floor(Math.round(ingressMin) / 1440);
+      const ingressNorm = ((Math.round(ingressMin) % 1440) + 1440) % 1440;
+      const ingressDt = new Date(dt.getTime() + ingressDtShift * 86400000);
+      const ingressSolar = ingressDtShift === 0 ? solar : nextSolar;
+      const sankrantiDay = ingressDt.getDate();
+      const sankrantiMonth = ingressDt.getMonth();
+      const sankrantiDateLabel = `${sankrantiDay} ${GREGORIAN_MONTHS_HI[sankrantiMonth]} ${ingressDt.getFullYear()} (${HINDI_WEEKDAY_SHORT[ingressDt.getDay()]})`;
+
+      const sankrantiNames: Record<number, { name: string; type: string; kharmas?: string }> = {
+        9: { name: "मकर संक्रांति / उत्तरायण (पोंगल / खिचड़ी)", type: "महा पर्व" },
+        0: { name: "मेष संक्रांति (बैसाखी / सतुआन)", type: "महा पर्व" },
         3: { name: "कर्क संक्रांति (दक्षिणायन)", type: "संक्रांति" },
-        8: { name: "धनु संक्रांति (खरमास प्रारंभ)", type: "संक्रांति" },
-        11: { name: "मीन संक्रांति", type: "संक्रांति" }
+        8: { name: "धनु संक्रांति (खरमास प्रारंभ)", type: "संक्रांति", kharmas: "धनु खरमास प्रारंभ — इस मास में विवाह, गृहप्रवेश आदि सकाम मांगलिक कार्य वर्जित रहते हैं।" },
+        11: { name: "मीन संक्रांति (खरमास प्रारंभ)", type: "संक्रांति", kharmas: "मीन खरमास प्रारंभ — सकाम मांगलिक कार्य वर्जित, नित्य पूजा व दान अत्यंत पुण्यदायी।" }
       };
       const info = sankrantiNames[sunSignNextSr] || {
         name: `${HINDI_ZODIAC_SIGNS[sunSignNextSr]} संक्रांति`,
         type: "संक्रांति"
       };
-      addFest(`sankranti-${sunSignNextSr}-${day}`, {
-        name: info.name,
-        date: dateLabel,
-        dayNum: day,
-        time: `सूर्य ${HINDI_ZODIAC_SIGNS[sunSignNextSr]} राशि प्रवेश • पुण्यकाल: ${solar.sunrise} से ${solar.sunset}`,
-        type: info.type,
-        hinduDate: hinduLabel
-      });
+      const punyaStart = ingressNorm >= ingressSolar.sunriseRaw && ingressNorm <= ingressSolar.sunsetRaw
+        ? formatMinutesTo12HourTime(ingressNorm)
+        : ingressSolar.sunrise;
+      const punyaEnd = formatMinutesTo12HourTime(Math.min(ingressSolar.sunsetRaw, Math.max(ingressSolar.sunriseRaw + 240, ingressNorm + 384)));
+
+      if (sankrantiMonth === monthIndex) {
+        addFest(`sankranti-${sunSignNextSr}-${sankrantiDay}`, {
+          name: info.name,
+          date: sankrantiDateLabel,
+          dayNum: sankrantiDay,
+          time: `सूर्य प्रवेश: ${formatMinutesTo12HourTime(ingressNorm)} • पुण्यकाल: ${punyaStart} से ${punyaEnd}`,
+          type: info.type,
+          hinduDate: hinduLabel,
+          category: 'major',
+          startTime: `${sankrantiDay} ${GREGORIAN_MONTHS_HI[sankrantiMonth]} ${punyaStart}`,
+          endTime: `${sankrantiDay} ${GREGORIAN_MONTHS_HI[sankrantiMonth]} ${ingressSolar.sunset}`,
+          durationText: `प्रवेश: ${formatMinutesTo12HourTime(ingressNorm)} | पुण्यकाल: ${punyaStart} से ${punyaEnd} तक`,
+          pujaWindow: `महापुण्यकाल: ${punyaStart} - ${formatMinutesTo12HourTime(Math.min(ingressSolar.sunsetRaw, (ingressNorm >= ingressSolar.sunriseRaw && ingressNorm <= ingressSolar.sunsetRaw ? ingressNorm : ingressSolar.sunriseRaw) + 120))}`,
+          hasDosh: !!info.kharmas,
+          doshStatus: info.kharmas ? "खरमास सावधानी (मांगलिक कार्य वर्जित)" : "पुण्यकाल दोष रहित",
+          doshDetail: info.kharmas || `सूर्य के ${HINDI_ZODIAC_SIGNS[sunSignNextSr]} राशि में प्रवेश का पुण्यकाल स्नान, तिल-दान और जप हेतु सर्वोत्तम है।`
+        });
+      }
     }
 
-    // 2. Major Annual Hindu Festivals (using Purnimanta month for North India/Bihar, non-Adhik months)
+    // 3. Month-specific Major Hindu Festivals (North India Purnimanta, non-Adhik)
     const pakshaPr: 'Shukla' | 'Krishna' = tIdxPr >= 15 ? 'Krishna' : 'Shukla';
     const lunarPr = getLunarMonthDetails(jdPradosh, pakshaPr, system);
     const mPr = lunarPr.purnimantaIndex;
@@ -2038,218 +2492,898 @@ export function getDynamicFestivalsForMonth(
     const lunarNi = getLunarMonthDetails(jdNishita, pakshaNi, system);
     const mNi = lunarNi.purnimantaIndex;
 
-    let addedSpecialEkadashi = false;
+    const pakshaNoon: 'Shukla' | 'Krishna' = tIdxNoon >= 15 ? 'Krishna' : 'Shukla';
+    const lunarNoon = getLunarMonthDetails(jdNoon, pakshaNoon, system);
+    const mNoon = lunarNoon.purnimantaIndex;
+
+    const pakshaEv: 'Shukla' | 'Krishna' = tIdxEv >= 15 ? 'Krishna' : 'Shukla';
+    const lunarEv = getLunarMonthDetails(jdEvening, pakshaEv, system);
+    const mEv = lunarEv.purnimantaIndex;
+
     let addedSpecialPurnima = false;
     let addedSpecialAmavasya = false;
 
     if (!lunarSr.isAdhik) {
       // Chaitra (0)
       if (mPurnimanta === 0 && tIdxSr === 15) {
-        addFest('holi', { name: "होली (धुलंडी / रंगोत्सव)", date: dateLabel, dayNum: day, time: `चैत्र कृष्ण प्रतिपदा`, type: "महा पर्व", hinduDate: "चैत्र कृष्ण प्रतिपदा" });
+        addFest('holi', makeLunarEntry(15, solar.sunriseRaw, {
+          name: "होली (धुलंडी / रंगोत्सव)",
+          type: "महा पर्व",
+          category: 'major',
+          hinduDate: "चैत्र कृष्ण प्रतिपदा",
+          pujaWindow: `प्रातः रंगोत्सव व धुलंडी: ${solar.sunrise} से सायं तक`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw
+        }));
+      }
+      if (mPurnimanta === 0 && tIdxSr === 22) {
+        addFest('sheetala-ashtami', makeLunarEntry(22, solar.sunriseRaw, {
+          name: "शीतला अष्टमी (बसौड़ा पूजा)",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "चैत्र कृष्ण अष्टमी",
+          pujaWindow: `प्रातः पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
       }
       if (mPurnimanta === 0 && tIdxSr === 0) {
-        addFest('chaitra-navratri', { name: "चैत्र नवरात्रि प्रारंभ / नव संवत्सर", date: dateLabel, dayNum: day, time: `प्रातः कलश स्थापना (${solar.sunrise} के पश्चात)`, type: "नवरात्रि", hinduDate: "चैत्र शुक्ल प्रतिपदा" });
+        addFest('chaitra-navratri', makeLunarEntry(0, solar.sunriseRaw, {
+          name: "चैत्र नवरात्रि प्रारंभ / गुड़ी पड़वा / नव संवत्सर",
+          type: "नवरात्रि महापर्व",
+          category: 'major',
+          hinduDate: "चैत्र शुक्ल प्रतिपदा",
+          pujaWindow: `कलश स्थापना: ${solar.sunrise} से ${formatMinutesTo12HourTime(solar.sunriseRaw + 150)} (अभिजित: ${formatMinutesTo12HourTime(noonMin - 24)} - ${formatMinutesTo12HourTime(noonMin + 24)})`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin + 24
+        }));
       }
-      if (mPurnimanta === 0 && tIdxSr === 8) {
-        addFest('ram-navami', { name: "श्रीराम नवमी", date: dateLabel, dayNum: day, time: `मध्याह्न काल: ${solar.localNoon} के आसपास`, type: "महा पर्व", hinduDate: "चैत्र शुक्ल नवमी" });
+      if (mPurnimanta === 0 && (tIdxNoon === 8 || tIdxSr === 8)) {
+        addFest('ram-navami', makeLunarEntry(8, noonMin, {
+          name: "श्रीराम नवमी (महानवमी)",
+          type: "महा पर्व",
+          category: 'major',
+          hinduDate: "चैत्र शुक्ल नवमी",
+          pujaWindow: `मध्याह्न श्रीराम जन्मोत्सव: ${formatMinutesTo12HourTime(noonMin - 60)} से ${formatMinutesTo12HourTime(noonMin + 60)}`,
+          pujaStartMin: noonMin - 60,
+          pujaEndMin: noonMin + 60
+        }));
       }
       if (mPurnimanta === 0 && tIdxSr === 14) {
-        addFest('hanuman-jayanti', { name: "हनुमान जयंती / चैत्र पूर्णिमा", date: dateLabel, dayNum: day, time: `सूर्योदय: ${solar.sunrise}`, type: "जयंती", hinduDate: "चैत्र पूर्णिमा" });
+        addFest('hanuman-jayanti', makeLunarEntry(14, solar.sunriseRaw, {
+          name: "हनुमान जयंती / चैत्र पूर्णिमा",
+          type: "महा जयंती",
+          category: 'purnima_amavasya',
+          hinduDate: "चैत्र पूर्णिमा",
+          pujaWindow: `प्रातः बजरंगबली पूजन एवं स्नान-दान: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
         addedSpecialPurnima = true;
       }
+
       // Vaishakha (1)
       if (mPurnimanta === 1 && tIdxSr === 2) {
-        addFest('akshaya-tritiya', { name: "अक्षय तृतीया (परशुराम जयंती)", date: dateLabel, dayNum: day, time: `अबूझ मुहूर्त: ${solar.sunrise} से ${solar.localNoon}`, type: "अबूझ मुहूर्त", hinduDate: "वैशाख शुक्ल तृतीया" });
+        addFest('akshaya-tritiya', makeLunarEntry(2, solar.sunriseRaw, {
+          name: "अक्षय तृतीया (परशुराम जयंती)",
+          type: "अबूझ मुहूर्त",
+          category: 'major',
+          hinduDate: "वैशाख शुक्ल तृतीया",
+          pujaWindow: `स्वयंसिद्ध अबूझ मुहूर्त: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin,
+          baseDoshNote: "स्वयंसिद्ध अबूझ मुहूर्त — कोई पंचांग शुद्धि दोष नहीं, सभी शुभ कार्य व दान अक्षय फलदायी।"
+        }));
+      }
+      if (mPr === 1 && !lunarPr.isAdhik && tIdxPr === 13) {
+        addFest('narasimha-jayanti', makeLunarEntry(13, solar.sunsetRaw, {
+          name: "श्री नृसिंह जयंती",
+          type: "जयंती व्रत",
+          category: 'major',
+          hinduDate: "वैशाख शुक्ल चतुर्दशी",
+          pujaWindow: `सायंकाल नृसिंह पूजन: ${solar.sunset} के आसपास`,
+          pujaStartMin: solar.sunsetRaw - 24,
+          pujaEndMin: solar.sunsetRaw + 48
+        }));
       }
       if (mPurnimanta === 1 && tIdxSr === 14) {
-        addFest('buddha-purnima', { name: "बुद्ध पूर्णिमा / वैशाख पूर्णिमा", date: dateLabel, dayNum: day, time: `स्नान-दान पुण्यकाल`, type: "प्रमुख पर्व", hinduDate: "वैशाख पूर्णिमा" });
+        addFest('buddha-purnima', makeLunarEntry(14, solar.sunriseRaw, {
+          name: "बुद्ध पूर्णिमा / वैशाख पूर्णिमा",
+          type: "महा पर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "वैशाख पूर्णिमा",
+          pujaWindow: `गंगा स्नान व दान पुण्यकाल: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
         addedSpecialPurnima = true;
       }
+
       // Jyeshtha (2)
       if (mPurnimanta === 2 && tIdxSr === 29) {
-        addFest('vat-savitri', { name: "वट सावित्री व्रत (अमावस्या)", date: dateLabel, dayNum: day, time: `प्रातः वट पूजन: ${solar.sunrise} से`, type: "सौभाग्य व्रत", hinduDate: "ज्येष्ठ अमावस्या" });
+        addFest('vat-savitri', makeLunarEntry(29, solar.sunriseRaw, {
+          name: "वट सावित्री व्रत / शनि जयंती (ज्येष्ठ अमावस्या)",
+          type: "सौभाग्य व्रत",
+          category: 'purnima_amavasya',
+          hinduDate: "ज्येष्ठ अमावस्या",
+          pujaWindow: `वट पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin,
+          baseDoshNote: weekday === 1 ? "सोमवती अमावस्या महायोग भी संयुक्त है!" : "वट सावित्री अमावस्या भद्रा-रहित व शुद्ध है।"
+        }));
         addedSpecialAmavasya = true;
       }
       if (mPurnimanta === 2 && tIdxSr === 9) {
-        addFest('ganga-dussehra', { name: "गंगा दशहरा", date: dateLabel, dayNum: day, time: `गंगा स्नान पुण्यकाल`, type: "प्रमुख पर्व", hinduDate: "ज्येष्ठ शुक्ल दशमी" });
+        addFest('ganga-dussehra', makeLunarEntry(9, solar.sunriseRaw, {
+          name: "गंगा दशहरा",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "ज्येष्ठ शुक्ल दशमी",
+          pujaWindow: `गंगा स्नान पुण्यकाल: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
       }
-      if (mPurnimanta === 2 && tIdxSr === 10) {
-        addFest('nirjala-ekadashi', { name: "निर्जला एकादशी", date: dateLabel, dayNum: day, time: `व्रत दिवस (उदय तिथि)`, type: "महा व्रत", hinduDate: "ज्येष्ठ शुक्ल एकादशी" });
-        addedSpecialEkadashi = true;
-      }
+
       // Ashadha (3)
       if (mPurnimanta === 3 && tIdxSr === 1) {
-        addFest('rath-yatra', { name: "जगन्नाथ रथ यात्रा", date: dateLabel, dayNum: day, time: `आषाढ़ शुक्ल द्वितीया`, type: "रथोत्सव", hinduDate: "आषाढ़ शुक्ल द्वितीया" });
-      }
-      if (mPurnimanta === 3 && tIdxSr === 10) {
-        addFest('devshayani-ekadashi', { name: "देवशयनी एकादशी", date: dateLabel, dayNum: day, time: `चातुर्मास प्रारंभ`, type: "महा व्रत", hinduDate: "आषाढ़ शुक्ल एकादशी" });
-        addedSpecialEkadashi = true;
+        addFest('rath-yatra', makeLunarEntry(1, solar.sunriseRaw, {
+          name: "श्री जगन्नाथ रथ यात्रा",
+          type: "रथोत्सव",
+          category: 'major',
+          hinduDate: "आषाढ़ शुक्ल द्वितीया",
+          pujaWindow: `रथारोहण व दर्शन: ${solar.sunrise} से सायं तक`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw
+        }));
       }
       if (mPurnimanta === 3 && tIdxSr === 14) {
-        addFest('guru-purnima', { name: "गुरु पूर्णिमा (व्यास पूजा)", date: dateLabel, dayNum: day, time: `सूर्योदय: ${solar.sunrise}`, type: "प्रमुख पर्व", hinduDate: "आषाढ़ पूर्णिमा" });
+        addFest('guru-purnima', makeLunarEntry(14, solar.sunriseRaw, {
+          name: "गुरु पूर्णिमा (व्यास पूजा / आषाढ़ी)",
+          type: "महा पर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "आषाढ़ पूर्णिमा",
+          pujaWindow: `गुरु पूजन एवं स्नान-दान: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
         addedSpecialPurnima = true;
       }
+
       // Shravana (4)
+      if (mPurnimanta === 4 && tIdxSr === 29) {
+        addFest('hariyali-amavasya', makeLunarEntry(29, solar.sunriseRaw, {
+          name: "हरियाली अमावस्या",
+          type: "प्रमुख अमावस्या",
+          category: 'purnima_amavasya',
+          hinduDate: "श्रावण अमावस्या",
+          pujaWindow: `स्नान-दान एवं वृक्षारोपण: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
+        addedSpecialAmavasya = true;
+      }
+      if (mPurnimanta === 4 && tIdxSr === 2) {
+        addFest('hariyali-teej', makeLunarEntry(2, solar.sunriseRaw, {
+          name: "हरियाली तीज (मधुश्रवा तृतीया)",
+          type: "सौभाग्य व्रत",
+          category: 'major',
+          hinduDate: "श्रावण शुक्ल तृतीया",
+          pujaWindow: `प्रातः एवं प्रदोष शिव-गौरी पूजन: ${solar.sunrise} से ${solar.sunset}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw
+        }));
+      }
       if (mPurnimanta === 4 && tIdxSr === 4) {
-        addFest('nag-panchami', { name: "नाग पंचमी", date: dateLabel, dayNum: day, time: `प्रातः नाग देव पूजन`, type: "पर्व", hinduDate: "श्रावण शुक्ल पंचमी" });
+        addFest('nag-panchami', makeLunarEntry(4, solar.sunriseRaw, {
+          name: "नाग पंचमी",
+          type: "पर्व एवं व्रत",
+          category: 'chaturthi_panchami',
+          hinduDate: "श्रावण शुक्ल पंचमी",
+          pujaWindow: `प्रातः नाग देव पूजन: ${solar.sunrise} से ${formatMinutesTo12HourTime(solar.sunriseRaw + 160)}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunriseRaw + 160
+        }));
       }
       if (mPurnimanta === 4 && tIdxSr === 14) {
-        addFest('raksha-bandhan', { name: "रक्षा बंधन / श्रावणी पूर्णिमा", date: dateLabel, dayNum: day, time: `पूर्णिमा तिथि • सूर्योदय: ${solar.sunrise}`, type: "महा पर्व", hinduDate: "श्रावण पूर्णिमा" });
+        addFest('raksha-bandhan', makeLunarEntry(14, solar.sunriseRaw, {
+          name: "रक्षा बंधन / श्रावणी पूर्णिमा",
+          type: "महा पर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "श्रावण पूर्णिमा",
+          pujaWindow: `राखी बांधने का शुभ समय (भद्रा उपरांत)`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw,
+          bhadraCritical: true
+        }));
         addedSpecialPurnima = true;
       }
+
       // Bhadrapada (5)
+      if (mEv === 5 && !lunarEv.isAdhik && tIdxEv === 17) {
+        addFest('kajari-teej', makeLunarEntry(17, solar.sunsetRaw + 90, {
+          name: "कजरी तीज (सतुआ तीज)",
+          type: "सौभाग्य व्रत",
+          category: 'major',
+          hinduDate: "भाद्रपद कृष्ण तृतीया",
+          pujaWindow: `नीमड़ी माता व चंद्रोदय अर्घ्य (रात्रि)`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 240,
+          bhadraCritical: false
+        }));
+      }
       if (mNi === 5 && !lunarNi.isAdhik && tIdxNi === 22) {
-        addFest('janmashtami', { name: "श्री कृष्ण जन्माष्टमी", date: dateLabel, dayNum: day, time: `निशीथ काल अष्टमी पूजा`, type: "महा व्रत", hinduDate: "भाद्रपद कृष्ण अष्टमी" });
+        addFest('janmashtami', makeLunarEntry(22, midNightMin, {
+          name: "श्री कृष्ण जन्माष्टमी",
+          type: "महा व्रत",
+          category: 'major',
+          hinduDate: "भाद्रपद कृष्ण अष्टमी",
+          pujaWindow: `निशीथ काल पूजा: ${formatMinutesTo12HourTime(midNightMin - 24)} से ${formatMinutesTo12HourTime(midNightMin + 24)}`,
+          pujaStartMin: midNightMin - 24,
+          pujaEndMin: midNightMin + 24
+        }));
       }
       if (mPurnimanta === 5 && tIdxSr === 2) {
-        addFest('hartalika-teej', { name: "हरितालिका तीज", date: dateLabel, dayNum: day, time: `प्रदोष/संध्या पूजन: ${solar.sunset}`, type: "सौभाग्य व्रत", hinduDate: "भाद्रपद शुक्ल तृतीया" });
+        addFest('hartalika-teej', makeLunarEntry(2, solar.sunriseRaw, {
+          name: "हरितालिका तीज व्रत",
+          type: "सौभाग्य महाव्रत",
+          category: 'major',
+          hinduDate: "भाद्रपद शुक्ल तृतीया",
+          pujaWindow: `प्रातः एवं प्रदोष काल पूजन: ${solar.sunset} के पश्चात`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 120,
+          baseDoshNote: tIdxNextSr === 3 ? "चतुर्थी युता होने से प्रातः पूजन भी उत्तम, द्वितीया विद्धा न होने से निर्दोष।" : "हरितालिका तीज व्रत शुद्ध है।"
+        }));
       }
-      if (mPurnimanta === 5 && tIdxSr === 3) {
-        addFest('ganesh-chaturthi', { name: "गणेश चतुर्थी", date: dateLabel, dayNum: day, time: `मध्याह्न गणेश स्थापना: ${solar.localNoon}`, type: "महा पर्व", hinduDate: "भाद्रपद शुक्ल चतुर्थी" });
+      if (mNoon === 5 && !lunarNoon.isAdhik && tIdxNoon === 3) {
+        addFest('ganesh-chaturthi', makeLunarEntry(3, noonMin, {
+          name: "श्री गणेश चतुर्थी (सिद्धिविनायक)",
+          type: "महा पर्व",
+          category: 'chaturthi_panchami',
+          hinduDate: "भाद्रपद शुक्ल चतुर्थी",
+          pujaWindow: `मध्याह्न गणेश स्थापना: ${formatMinutesTo12HourTime(noonMin - 75)} से ${formatMinutesTo12HourTime(noonMin + 75)}`,
+          pujaStartMin: noonMin - 75,
+          pujaEndMin: noonMin + 75,
+          bhadraCritical: false
+        }));
+      }
+      if (mNoon === 5 && !lunarNoon.isAdhik && tIdxNoon === 4) {
+        addFest('rishi-panchami', makeLunarEntry(4, noonMin, {
+          name: "ऋषि पंचमी",
+          type: "व्रत",
+          category: 'chaturthi_panchami',
+          hinduDate: "भाद्रपद शुक्ल पंचमी",
+          pujaWindow: `मध्याह्न सप्तर्षि पूजन: ${formatMinutesTo12HourTime(noonMin - 70)} से ${formatMinutesTo12HourTime(noonMin + 70)}`,
+          pujaStartMin: noonMin - 70,
+          pujaEndMin: noonMin + 70
+        }));
+      }
+      if (mNoon === 5 && !lunarNoon.isAdhik && tIdxNoon === 7) {
+        addFest('radhashtami', makeLunarEntry(7, noonMin, {
+          name: "श्री राधाष्टमी",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "भाद्रपद शुक्ल अष्टमी",
+          pujaWindow: `मध्याह्न राधारानी पूजन: ${formatMinutesTo12HourTime(noonMin - 60)} से ${formatMinutesTo12HourTime(noonMin + 60)}`,
+          pujaStartMin: noonMin - 60,
+          pujaEndMin: noonMin + 60,
+          bhadraCritical: false
+        }));
       }
       if (mPurnimanta === 5 && tIdxSr === 13) {
-        addFest('anant-chaturdashi', { name: "अनंत चतुर्दशी (गणेश विसर्जन)", date: dateLabel, dayNum: day, time: `प्रातः पूजन: ${solar.sunrise}`, type: "व्रत", hinduDate: "भाद्रपद शुक्ल चतुर्दशी" });
+        addFest('anant-chaturdashi', makeLunarEntry(13, solar.sunriseRaw, {
+          name: "अनंत चतुर्दशी (गणेश विसर्जन)",
+          type: "प्रमुख व्रत",
+          category: 'major',
+          hinduDate: "भाद्रपद शुक्ल चतुर्दशी",
+          pujaWindow: `प्रातः अनंत सूत्र पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
       }
+
       // Ashvina (6)
       if (mPurnimanta === 6 && tIdxSr === 29) {
-        addFest('mahalaya-amavasya', { name: "सर्वपितृ अमावस्या (महालय)", date: dateLabel, dayNum: day, time: `पितृ विसर्जन एवं तर्पण`, type: "श्राद्ध पर्व", hinduDate: "आश्विन अमावस्या" });
+        addFest('mahalaya-amavasya', makeLunarEntry(29, noonMin, {
+          name: "सर्वपितृ अमावस्या (महालय श्राद्ध समापन)",
+          type: "श्राद्ध महापर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "आश्विन अमावस्या",
+          pujaWindow: `कुतुप/अपराह्न पितृ तर्पण व पिंडदान: ${formatMinutesTo12HourTime(noonMin - 24)} से ${formatMinutesTo12HourTime(noonMin + 120)}`,
+          pujaStartMin: noonMin - 24,
+          pujaEndMin: noonMin + 120
+        }));
         addedSpecialAmavasya = true;
       }
       if (mPurnimanta === 6 && tIdxSr === 0) {
-        addFest('sharad-navratri', { name: "शारदीय नवरात्रि प्रारंभ", date: dateLabel, dayNum: day, time: `घटस्थापना: ${solar.sunrise} के पश्चात`, type: "नवरात्रि", hinduDate: "आश्विन शुक्ल प्रतिपदा" });
+        addFest('sharad-navratri', makeLunarEntry(0, solar.sunriseRaw, {
+          name: "शारदीय नवरात्रि प्रारंभ (घटस्थापना)",
+          type: "नवरात्रि महापर्व",
+          category: 'major',
+          hinduDate: "आश्विन शुक्ल प्रतिपदा",
+          pujaWindow: `कलश स्थापना: ${solar.sunrise} से ${formatMinutesTo12HourTime(solar.sunriseRaw + 180)}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunriseRaw + 180
+        }));
       }
       if (mPurnimanta === 6 && tIdxSr === 7) {
-        addFest('durga-ashtami', { name: "दुर्गा महाष्टमी", date: dateLabel, dayNum: day, time: `कन्या पूजन एवं महाष्टमी व्रत`, type: "महा पर्व", hinduDate: "आश्विन शुक्ल अष्टमी" });
+        addFest('durga-ashtami', makeLunarEntry(7, solar.sunriseRaw, {
+          name: "शारदीय दुर्गा महाष्टमी",
+          type: "महा पर्व",
+          category: 'major',
+          hinduDate: "आश्विन शुक्ल अष्टमी",
+          pujaWindow: `प्रातः महाष्टमी पूजन व कन्या पूजन (भद्रा उपरांत शुभ)`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin,
+          bhadraCritical: false
+        }));
+      }
+      if (mPurnimanta === 6 && tIdxSr === 8) {
+        addFest('maha-navami', makeLunarEntry(8, solar.sunriseRaw, {
+          name: "महानवमी (शारदीय हवन व कन्या पूजन)",
+          type: "महा पर्व",
+          category: 'major',
+          hinduDate: "आश्विन शुक्ल नवमी",
+          pujaWindow: `हवन व कन्या पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
       }
       if (mPurnimanta === 6 && tIdxSr === 9) {
-        addFest('dussehra', { name: "विजयादशमी / दशहरा", date: dateLabel, dayNum: day, time: `विजय मुहूर्त (अपराह्न)`, type: "महा पर्व", hinduDate: "आश्विन शुक्ल दशमी" });
+        addFest('dussehra', makeLunarEntry(9, noonMin + 120, {
+          name: "विजयादशमी / दशहरा",
+          type: "महा पर्व",
+          category: 'major',
+          hinduDate: "आश्विन शुक्ल दशमी",
+          pujaWindow: `विजय मुहूर्त: ${formatMinutesTo12HourTime(noonMin + 96)} से ${formatMinutesTo12HourTime(noonMin + 144)}`,
+          pujaStartMin: noonMin + 96,
+          pujaEndMin: noonMin + 144
+        }));
       }
-      if (mPurnimanta === 6 && tIdxSr === 14) {
-        addFest('sharad-purnima', { name: "शरद पूर्णिमा (कोजागरी)", date: dateLabel, dayNum: day, time: `रात्रि चन्द्र दर्शन एवं लक्ष्मी पूजा`, type: "प्रमुख पर्व", hinduDate: "आश्विन पूर्णिमा" });
+      if (mNi === 6 && !lunarNi.isAdhik && tIdxNi === 14) {
+        addFest('sharad-purnima', makeLunarEntry(14, midNightMin, {
+          name: "शरद पूर्णिमा (कोजागरी लक्ष्मी पूजा)",
+          type: "महा पूर्णिमा",
+          category: 'purnima_amavasya',
+          hinduDate: "आश्विन पूर्णिमा",
+          pujaWindow: `रात्रि अमृत खीर दर्शन व कोजागरी पूजा: ${formatMinutesTo12HourTime(midNightMin - 30)} से ${formatMinutesTo12HourTime(midNightMin + 30)}`,
+          pujaStartMin: midNightMin - 30,
+          pujaEndMin: midNightMin + 30
+        }));
         addedSpecialPurnima = true;
       }
+
       // Kartika (7)
-      if (mPr === 7 && !lunarPr.isAdhik && tIdxPr === 18) {
-        addFest('karwa-chauth', { name: "करवा चौथ", date: dateLabel, dayNum: day, time: `चन्द्रोदय अर्घ्य (रात्रि)`, type: "सौभाग्य व्रत", hinduDate: "कार्तिक कृष्ण चतुर्थी" });
+      if (mEv === 7 && !lunarEv.isAdhik && tIdxEv === 18) {
+        addFest('karwa-chauth', makeLunarEntry(18, solar.sunsetRaw + 90, {
+          name: "करवा चौथ / संकष्टी चतुर्थी",
+          type: "सौभाग्य महाव्रत",
+          category: 'chaturthi_panchami',
+          hinduDate: "कार्तिक कृष्ण चतुर्थी",
+          pujaWindow: `करवा पूजन व चन्द्रोदय अर्घ्य: सायं ${solar.sunset} के पश्चात`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 240,
+          bhadraCritical: true
+        }));
+      }
+      if (mNi === 7 && !lunarNi.isAdhik && tIdxNi === 22) {
+        addFest('ahoi-ashtami', makeLunarEntry(22, solar.sunsetRaw + 45, {
+          name: "अहोई अष्टमी व्रत",
+          type: "मातृ व्रत",
+          category: 'major',
+          hinduDate: "कार्तिक कृष्ण अष्टमी",
+          pujaWindow: `संध्या तारा दर्शन पूजन: ${formatMinutesTo12HourTime(solar.sunsetRaw + 20)} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 95)}`,
+          pujaStartMin: solar.sunsetRaw + 20,
+          pujaEndMin: solar.sunsetRaw + 95
+        }));
       }
       if (mPr === 7 && !lunarPr.isAdhik && tIdxPr === 27) {
-        addFest('dhanteras', { name: "धनतेरस (धन्वंतरि जयंती)", date: dateLabel, dayNum: day, time: `प्रदोष काल: ${solar.sunset} के पश्चात`, type: "प्रमुख पर्व", hinduDate: "कार्तिक कृष्ण त्रयोदशी" });
+        addFest('dhanteras', makeLunarEntry(27, solar.sunsetRaw + 30, {
+          name: "धनतेरस (धन्वंतरि जयंती / प्रदोष)",
+          type: "महा पर्व",
+          category: 'pradosh',
+          hinduDate: "कार्तिक कृष्ण त्रयोदशी",
+          pujaWindow: `प्रदोष काल कुबेर-धन्वंतरि पूजन: ${solar.sunset} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 96)}`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 96,
+          bhadraCritical: true
+        }));
       }
       if (mPurnimanta === 7 && tIdxSr === 28) {
-        addFest('narak-chaturdashi', { name: "नरक चतुर्दशी (छोटी दिवाली)", date: dateLabel, dayNum: day, time: `अभ्यंग स्नान: सूर्योदय पूर्व`, type: "पर्व", hinduDate: "कार्तिक कृष्ण चतुर्दशी" });
+        addFest('narak-chaturdashi', makeLunarEntry(28, solar.sunriseRaw, {
+          name: "नरक चतुर्दशी (छोटी दिवाली)",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "कार्तिक कृष्ण चतुर्दशी",
+          pujaWindow: `अभ्यंग स्नान: सूर्योदय पूर्व (${formatMinutesTo12HourTime(solar.sunriseRaw - 72)} - ${solar.sunrise})`,
+          pujaStartMin: solar.sunriseRaw - 72,
+          pujaEndMin: solar.sunriseRaw
+        }));
       }
       if ((mPr === 7 && !lunarPr.isAdhik && tIdxPr === 29) || (mPurnimanta === 7 && tIdxSr === 29)) {
-        addFest('diwali', { name: "दीपावली / महालक्ष्मी पूजन", date: dateLabel, dayNum: day, time: `प्रदोष काल पूजन: ${solar.sunset} के पश्चात`, type: "महा पर्व", hinduDate: "कार्तिक अमावस्या" });
+        addFest('diwali', makeLunarEntry(29, solar.sunsetRaw + 30, {
+          name: "दीपावली / श्री महालक्ष्मी पूजन",
+          type: "महा पर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "कार्तिक अमावस्या",
+          pujaWindow: `प्रदोष काल लक्ष्मी पूजा: ${solar.sunset} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 144)}`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 144
+        }));
         addedSpecialAmavasya = true;
       }
       if (mPurnimanta === 7 && tIdxSr === 0) {
-        addFest('govardhan-puja', { name: "गोवर्धन पूजा / अन्नकूट", date: dateLabel, dayNum: day, time: `कार्तिक शुक्ल प्रतिपदा`, type: "प्रमुख पर्व", hinduDate: "कार्तिक शुक्ल प्रतिपदा" });
+        addFest('govardhan-puja', makeLunarEntry(0, solar.sunriseRaw, {
+          name: "गोवर्धन पूजा / अन्नकूट",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "कार्तिक शुक्ल प्रतिपदा",
+          pujaWindow: `प्रातः एवं सायं अन्नकूट पूजा: ${solar.sunrise} से सायं`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw
+        }));
       }
-      if (mPurnimanta === 7 && tIdxSr === 1) {
-        addFest('bhai-dooj', { name: "भैया दूज / चित्रगुप्त पूजा", date: dateLabel, dayNum: day, time: `अपराह्न तिलक मुहूर्त`, type: "प्रमुख पर्व", hinduDate: "कार्तिक शुक्ल द्वितीया" });
+      if (mNoon === 7 && !lunarNoon.isAdhik && tIdxNoon === 1) {
+        addFest('bhai-dooj', makeLunarEntry(1, noonMin + 90, {
+          name: "भैया दूज (यम द्वितीया / चित्रगुप्त पूजा)",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "कार्तिक शुक्ल द्वितीया",
+          pujaWindow: `अपराह्न तिलक मुहूर्त: ${formatMinutesTo12HourTime(noonMin + 45)} से ${formatMinutesTo12HourTime(noonMin + 180)}`,
+          pujaStartMin: noonMin + 45,
+          pujaEndMin: noonMin + 180
+        }));
+      }
+      if (mPurnimanta === 7 && tIdxSr === 3) {
+        const nkWin = getTithiBoundaryWindow(dt, 3, noonMin, system);
+        const nkDosh = inspectVratDosh(dt, nkWin.startMin, nkWin.endMin, system);
+        addFest('chhath-nahay-khay', makeLunarEntry(3, noonMin, {
+          name: "छठ महापर्व (नहाय-खाय)",
+          type: "छठ महापर्व",
+          category: 'chaturthi_panchami',
+          hinduDate: "कार्तिक शुक्ल चतुर्थी",
+          pujaWindow: `प्रातः पवित्र स्नान एवं कद्दू-भात प्रसाद: ${solar.sunrise} से ${solar.localNoon}`,
+          extraDoshOverride: {
+            hasDosh: false,
+            doshStatus: 'दोष रहित (नहाय-खाय शुद्ध)',
+            doshDetail: nkDosh.hasBhadra
+              ? `प्रातः पवित्र स्नान व सात्विक प्रसाद में भद्रा बाधक नहीं (द्वितीयार्ध भद्रा: ${nkDosh.bhadraStartStr} से ${nkDosh.bhadraEndStr} केवल सकाम मांगलिक कार्यों हेतु)।`
+              : 'छठ नहाय-खाय पूर्णतः भद्रा रहित एवं शुद्ध है।'
+          }
+        }));
+      }
+      if (mPurnimanta === 7 && tIdxSr === 4) {
+        addFest('chhath-kharna', makeLunarEntry(4, solar.sunsetRaw + 30, {
+          name: "छठ महापर्व (लोहंडा एवं खरना)",
+          type: "छठ महापर्व",
+          category: 'chaturthi_panchami',
+          hinduDate: "कार्तिक शुक्ल पंचमी",
+          pujaWindow: `सायं खरना पूजा (खीर-रोटी प्रसाद): ${solar.sunset} के पश्चात`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 120
+        }));
       }
       if (mPurnimanta === 7 && tIdxSr === 5) {
-        addFest('chhath-puja', { name: "छठ पूजा (संध्या अर्घ्य)", date: dateLabel, dayNum: day, time: `सूर्यास्त अर्घ्य: ${solar.sunset}`, type: "महा पर्व", hinduDate: "कार्तिक शुक्ल षष्ठी" });
+        addFest('chhath-puja', makeLunarEntry(5, solar.sunsetRaw - 30, {
+          name: "छठ पूजा (संध्या अर्घ्य)",
+          type: "छठ महापर्व",
+          category: 'major',
+          hinduDate: "कार्तिक शुक्ल षष्ठी",
+          pujaWindow: `अस्ताचलगामी सूर्य अर्घ्य: ${formatMinutesTo12HourTime(solar.sunsetRaw - 45)} से ${solar.sunset}`,
+          pujaStartMin: solar.sunsetRaw - 45,
+          pujaEndMin: solar.sunsetRaw
+        }));
       }
-      if (mPurnimanta === 7 && tIdxSr === 10) {
-        addFest('devutthana-ekadashi', { name: "देवउठनी (प्रबोधिनी) एकादशी", date: dateLabel, dayNum: day, time: `चातुर्मास समापन`, type: "महा व्रत", hinduDate: "कार्तिक शुक्ल एकादशी" });
-        addedSpecialEkadashi = true;
+      if (mPurnimanta === 7 && tIdxSr === 6) {
+        addFest('chhath-usha-arghya', makeLunarEntry(6, solar.sunriseRaw, {
+          name: "छठ महापर्व (उषा अर्घ्य एवं पारण)",
+          type: "छठ महापर्व",
+          category: 'major',
+          hinduDate: "कार्तिक शुक्ल सप्तमी",
+          pujaWindow: `उदीयमान सूर्य अर्घ्य: ${solar.sunrise} से ${formatMinutesTo12HourTime(solar.sunriseRaw + 45)}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunriseRaw + 45
+        }));
+      }
+      if (mPr === 7 && !lunarPr.isAdhik && tIdxPr === 11) {
+        addFest('tulsi-vivah', makeLunarEntry(11, solar.sunsetRaw + 30, {
+          name: "तुलसी विवाह (द्वादशी)",
+          type: "प्रमुख पर्व",
+          category: 'major',
+          hinduDate: "कार्तिक शुक्ल द्वादशी",
+          pujaWindow: `प्रदोष काल तुलसी-शालिग्राम विवाह: ${solar.sunset} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 96)}`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 96
+        }));
       }
       if (mPurnimanta === 7 && tIdxSr === 14) {
-        addFest('kartik-purnima', { name: "कार्तिक पूर्णिमा / देव दीपावली", date: dateLabel, dayNum: day, time: `गंगा स्नान व दीपदान`, type: "महा पर्व", hinduDate: "कार्तिक पूर्णिमा" });
+        addFest('kartik-purnima', makeLunarEntry(14, solar.sunriseRaw, {
+          name: "कार्तिक पूर्णिमा / देव दीपावली",
+          type: "महा पूर्णिमा",
+          category: 'purnima_amavasya',
+          hinduDate: "कार्तिक पूर्णिमा",
+          pujaWindow: `गंगा स्नान (प्रातः ${solar.sunrise}) एवं देव दीपावली दीपदान (${solar.sunset})`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: solar.sunsetRaw + 90
+        }));
         addedSpecialPurnima = true;
       }
+
       // Margashirsha (8)
-      if (mPurnimanta === 8 && tIdxSr === 4) {
-        addFest('vivah-panchami', { name: "विवाह पंचमी (श्रीराम विवाहोत्सव)", date: dateLabel, dayNum: day, time: `मार्गशीर्ष शुक्ल पंचमी`, type: "प्रमुख पर्व", hinduDate: "मार्गशीर्ष शुक्ल पंचमी" });
+      if (mNoon === 8 && !lunarNoon.isAdhik && tIdxNoon === 4) {
+        addFest('vivah-panchami', makeLunarEntry(4, noonMin, {
+          name: "विवाह पंचमी (श्रीराम-सीता विवाहोत्सव)",
+          type: "प्रमुख पर्व",
+          category: 'chaturthi_panchami',
+          hinduDate: "मार्गशीर्ष शुक्ल पंचमी",
+          pujaWindow: `मध्याह्न एवं सायं विवाहोत्सव पूजन`,
+          pujaStartMin: noonMin - 60,
+          pujaEndMin: solar.sunsetRaw + 90
+        }));
       }
       if (mPurnimanta === 8 && tIdxSr === 5) {
-        addFest('skanda-shashthi', { name: "स्कन्द षष्ठी / चम्पा षष्ठी", date: dateLabel, dayNum: day, time: `मार्गशीर्ष शुक्ल षष्ठी`, type: "व्रत", hinduDate: "मार्गशीर्ष शुक्ल षष्ठी" });
+        addFest('skanda-shashthi', makeLunarEntry(5, solar.sunriseRaw, {
+          name: "स्कन्द षष्ठी / चम्पा षष्ठी",
+          type: "व्रत",
+          category: 'major',
+          hinduDate: "मार्गशीर्ष शुक्ल षष्ठी",
+          pujaWindow: `प्रातः कार्तिकेय पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin
+        }));
       }
-      if (mPurnimanta === 8 && tIdxSr === 10) {
-        addFest('gita-jayanti', { name: "मोक्षदा एकादशी / गीता जयंती", date: dateLabel, dayNum: day, time: `एकादशी व्रत एवं गीता पाठ`, type: "प्रमुख पर्व", hinduDate: "मार्गशीर्ष शुक्ल एकादशी" });
-        addedSpecialEkadashi = true;
-      }
-      if (mPurnimanta === 8 && (tIdxPr === 14 || tIdxSr === 14)) {
-        addFest('dattatreya-jayanti', { name: "दत्तात्रेय जयंती", date: dateLabel, dayNum: day, time: `प्रदोष काल: ${solar.sunset} के पश्चात`, type: "जयंती", hinduDate: "मार्गशीर्ष पूर्णिमा" });
+      if (mPr === 8 && !lunarPr.isAdhik && (tIdxPr === 14 || tIdxSr === 14)) {
+        addFest('dattatreya-jayanti', makeLunarEntry(14, solar.sunsetRaw + 30, {
+          name: "दत्तात्रेय जयंती (प्रदोष पूर्णिमा)",
+          type: "जयंती एवं पूर्णिमा",
+          category: 'purnima_amavasya',
+          hinduDate: "मार्गशीर्ष पूर्णिमा",
+          pujaWindow: `प्रदोष काल पूजन: ${solar.sunset} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 90)}`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 90
+        }));
         if (tIdxSr === 14) addedSpecialPurnima = true;
       }
-      // Pausha (9)
-      if (mPurnimanta === 9 && tIdxSr === 10) {
-        addFest('pausha-putrada', { name: "पौष पुत्रदा एकादशी", date: dateLabel, dayNum: day, time: `एकादशी व्रत दिवस`, type: "एकादशी व्रत", hinduDate: "पौष शुक्ल एकादशी" });
-        addedSpecialEkadashi = true;
-      }
+
       // Magha (10)
-      if (mPurnimanta === 10 && tIdxSr === 4) {
-        addFest('vasant-panchami', { name: "वसन्त पंचमी (सरस्वती पूजा)", date: dateLabel, dayNum: day, time: `पूर्वाह्न पूजा: ${solar.sunrise} से ${solar.localNoon}`, type: "महा पर्व", hinduDate: "माघ शुक्ल पंचमी" });
+      if (mPurnimanta === 10 && tIdxSr === 29) {
+        addFest('mauni-amavasya', makeLunarEntry(29, solar.sunriseRaw, {
+          name: "मौनी अमावस्या (माघी महास्नान)",
+          type: "महा अमावस्या",
+          category: 'purnima_amavasya',
+          hinduDate: "माघ अमावस्या",
+          pujaWindow: `मौन स्नान-दान पुण्यकाल: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin,
+          baseDoshNote: weekday === 1 ? "सोमवती + मौनी अमावस्या महायोग (अत्यंत पावन)!" : "मौनी अमावस्या भद्रा-रहित व अति पवित्र है।"
+        }));
+        addedSpecialAmavasya = true;
       }
+      if (mNoon === 10 && !lunarNoon.isAdhik && tIdxNoon === 4) {
+        addFest('vasant-panchami', makeLunarEntry(4, noonMin, {
+          name: "वसन्त पंचमी (सरस्वती पूजा)",
+          type: "महा पर्व",
+          category: 'chaturthi_panchami',
+          hinduDate: "माघ शुक्ल पंचमी",
+          pujaWindow: `पूर्वाह्न सरस्वती पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+          pujaStartMin: solar.sunriseRaw,
+          pujaEndMin: noonMin,
+          baseDoshNote: "स्वयंसिद्ध अबूझ मुहूर्त (विद्यारंभ, सरस्वती पूजन व शुभ कार्य पूर्णतः निर्दोष)।"
+        }));
+      }
+      if (mPurnimanta === 10 && tIdxSr === 6) {
+        addFest('ratha-saptami', makeLunarEntry(6, solar.sunriseRaw, {
+          name: "रथ सप्तमी (सूर्य जयंती / अचला सप्तमी)",
+          type: "सूर्य पर्व",
+          category: 'major',
+          hinduDate: "माघ शुक्ल सप्तमी",
+          pujaWindow: `अरुणोदय स्नान व सूर्य अर्घ्य: ${formatMinutesTo12HourTime(solar.sunriseRaw - 48)} से ${solar.sunrise}`,
+          pujaStartMin: solar.sunriseRaw - 48,
+          pujaEndMin: solar.sunriseRaw + 30
+        }));
+      }
+
       // Phalguna (11)
       if (mNi === 11 && !lunarNi.isAdhik && tIdxNi === 28) {
-        addFest('mahashivaratri', { name: "महाशिवरात्रि", date: dateLabel, dayNum: day, time: `निशीथ काल शिव पूजा (रात्रि)`, type: "महा व्रत", hinduDate: "फाल्गुन कृष्ण चतुर्दशी" });
+        const msWin = getTithiBoundaryWindow(dt, 28, midNightMin, system);
+        const msDosh = inspectVratDosh(dt, msWin.startMin, msWin.endMin, system);
+        addFest('mahashivaratri', makeLunarEntry(28, midNightMin, {
+          name: "महाशिवरात्रि महापर्व",
+          type: "महा व्रत",
+          category: 'major',
+          hinduDate: "फाल्गुन कृष्ण चतुर्दशी",
+          pujaWindow: `निशीथ काल शिव पूजन: ${formatMinutesTo12HourTime(midNightMin - 24)} से ${formatMinutesTo12HourTime(midNightMin + 24)}`,
+          extraDoshOverride: {
+            hasDosh: false,
+            doshStatus: 'शुद्ध महाव्रत (शिव पूजन में भद्रा बाधक नहीं)',
+            doshDetail: msDosh.hasBhadra
+              ? `निशीथ व्यापिनी फाल्गुन कृष्ण चतुर्दशी महाशिवरात्रि हेतु परम शुद्ध है (पूर्वार्ध में ${msDosh.bhadraStartStr} - ${msDosh.bhadraEndStr} तक भद्रा होने पर भी शिव पूजन व रुद्राभिषेक में कोई दोष नहीं माना जाता)।`
+              : 'महाशिवरात्रि पूर्णतः दोष रहित एवं परम फलदायी है।'
+          }
+        }));
       }
       if (mPr === 11 && !lunarPr.isAdhik && tIdxPr === 14) {
-        addFest('holika-dahan', { name: "होलिका दहन", date: dateLabel, dayNum: day, time: `प्रदोष काल: ${solar.sunset} के पश्चात`, type: "प्रमुख पर्व", hinduDate: "फाल्गुन पूर्णिमा" });
+        addFest('holika-dahan', makeLunarEntry(14, solar.sunsetRaw + 30, {
+          name: "होलिका दहन",
+          type: "महा पर्व",
+          category: 'purnima_amavasya',
+          hinduDate: "फाल्गुन पूर्णिमा",
+          pujaWindow: `प्रदोष काल होलिका दहन: ${solar.sunset} के पश्चात (भद्रा पुच्छ/भद्रा समाप्ति अनुसार)`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 150,
+          bhadraCritical: true
+        }));
         if (tIdxSr === 14) addedSpecialPurnima = true;
       }
     }
 
-    // 3. Monthly Vrats (Ekadashi, Pradosh, Masik Shivaratri, Purnima, Amavasya) for EVERY month/year
-    if (!addedSpecialEkadashi && tithiNumSr === 11 && tIdxNextSr !== 10) {
-      addFest(`ekadashi-${lunarSr.purnimantaName}-${paksha}`, {
-        name: `${pakshaHi} एकादशी व्रत`,
+    // 4. ALL Monthly Ekadashis (Shukla & Krishna — named & with Dashami-Viddha + Harivasara + Parana rules)
+    if (tIdxSr === 10 || tIdxSr === 25 || (tIdxSr === 9 && tIdxNextSr === 11) || (tIdxSr === 24 && tIdxNextSr === 26)) {
+      const ekIdx = (tIdxSr === 10 || (tIdxSr === 9 && tIdxNextSr === 11)) ? 10 : 25;
+      const isEkShukla = ekIdx === 10;
+      const ekPakshaHi = isEkShukla ? 'शुक्ल' : 'कृष्ण';
+      const ekMonthIdx = lunarSr.purnimantaIndex;
+      const ekName = lunarSr.isAdhik
+        ? (isEkShukla ? "पद्मिनी (अधिक) एकादशी" : "परमा (अधिक) एकादशी")
+        : (isEkShukla ? (SHUKLA_EKADASHI_NAMES[ekMonthIdx] || "शुक्ल एकादशी") : (KRISHNA_EKADASHI_NAMES[ekMonthIdx] || "कृष्ण एकादशी"));
+
+      const isKshayaEk = (tIdxSr === 9 && tIdxNextSr === 11) || (tIdxSr === 24 && tIdxNextSr === 26);
+      const isTwoDayEk = (tIdxSr === ekIdx && tIdxNextSr === ekIdx);
+      const isDashamiViddha = !isKshayaEk && (tIdxArun === ekIdx - 1);
+
+      // Find previous day Ekadashi check so Day 2 of 2-day Ekadashi gets labelled Vaishnava clearly
+      const prevDt = new Date(dt.getTime() - 86400000);
+      const prevSolar = calculateSunriseSunset(prevDt, latitude, longitude);
+      const tIdxPrevSr = Math.floor(getNirayanaAtJD(getJulianDateIST(prevDt, 0, prevSolar.sunriseRaw), system).diff / 12) % 30;
+      const isSecondDayVaishnava = tIdxPrevSr === ekIdx && tIdxSr === ekIdx;
+
+      const winEk = getTithiBoundaryWindow(dt, ekIdx, isKshayaEk ? solar.sunriseRaw + 360 : solar.sunriseRaw, system);
+      const winDwadashi = getTithiBoundaryWindow(dt, ekIdx + 1, winEk.endMin + 120, system);
+      const hariVasaraEndMin = winEk.endMin + (winDwadashi.endMin - winEk.endMin) * 0.25;
+
+      // Parana timing on next morning (or day after for 2-day Smarta)
+      const paranaBaseDt = isTwoDayEk && !isSecondDayVaishnava ? new Date(dt.getTime() + 2 * 86400000) : nextDt;
+      const paranaSolar = calculateSunriseSunset(paranaBaseDt, latitude, longitude);
+      const paranaDayOffsetMin = isTwoDayEk && !isSecondDayVaishnava ? 2880 : 1440;
+      const paranaStartMin = Math.max(paranaDayOffsetMin + paranaSolar.sunriseRaw, hariVasaraEndMin);
+      const paranaEndMin = Math.min(winDwadashi.endMin, paranaDayOffsetMin + paranaSolar.sunriseRaw + (paranaSolar.sunsetRaw - paranaSolar.sunriseRaw) / 5);
+
+      const paranaStr = paranaStartMin < winDwadashi.endMin
+        ? `पारण: ${formatFestivalDateTime(dt, paranaStartMin)} से ${formatFestivalDateTime(dt, Math.max(paranaStartMin + 30, paranaEndMin))} (हरिवासर समाप्ति: ${formatFestivalDateTime(dt, hariVasaraEndMin)})`
+        : `द्वादशी सूर्योदय से पूर्व समाप्त; अगले प्रातः सूर्योदय (${paranaSolar.sunrise}) पश्चात पारण शुभ`;
+
+      let displayTitle = ekName;
+      let hasEkDosh = false;
+      let ekDoshStatus = "दोष रहित (शुद्ध एकादशी)";
+      let ekDoshDetail = "अरुणोदय काल (सूर्योदय से 96 मिनट पूर्व) में दशमी विद्धा नहीं है — स्मार्त व वैष्णव दोनों के लिए पूर्णतः शुद्ध एवं सर्वसम्मत।";
+
+      if (isSecondDayVaishnava) {
+        displayTitle = `${ekName} (वैष्णव / द्वादशी युता)`;
+        hasEkDosh = false;
+        ekDoshStatus = "सर्वोत्तम शुद्ध (द्वादशी युता)";
+        ekDoshDetail = "दशमी विद्धा से पूर्णतः मुक्त वैष्णव एकादशी — विष्णु भक्तों एवं गृहस्थों के लिए परम श्रेष्ठ।";
+      } else if (isDashamiViddha && isTwoDayEk) {
+        displayTitle = `${ekName} (स्मार्त मत)`;
+        hasEkDosh = true;
+        ekDoshStatus = "दशमी विद्धा दोष (वैष्णव व्रत कल)";
+        ekDoshDetail = `अरुणोदय में दशमी शेष होने से दशमी विद्धा दोष है — स्मार्त आज रख सकते हैं, किंतु वैष्णव मत में कल द्वादशी युता एकादशी रखना श्रेष्ठ है।`;
+      } else if (isDashamiViddha) {
+        hasEkDosh = true;
+        ekDoshStatus = "आंशिक दशमी विद्धा";
+        ekDoshDetail = "अरुणोदय के आस-पास दशमी थी, किंतु एकदशी ही मुख्य है; हरिवासर के पश्चात विधिवत पारण करें।";
+      } else if (isKshayaEk) {
+        hasEkDosh = false;
+        ekDoshStatus = "क्षय योग (आज ही व्रत)";
+        ekDoshDetail = "एकादशी तिथि सूर्योदय के बाद प्रारंभ होकर अगले सूर्योदय से पहले समाप्त हो रही है, अतः आज ही व्रत सर्वसम्मत है।";
+      }
+
+      const doshEk = inspectVratDosh(dt, winEk.startMin, winEk.endMin, system);
+      if (doshEk.hasBhadra) {
+        ekDoshDetail += ` (एकादशी पर ${doshEk.bhadraStartStr} - ${doshEk.bhadraEndStr} तक भद्रा का ध्यान रखें, यद्यपि विष्णु पूजन में भद्रा बाधक नहीं मानी जाती।)`;
+      }
+
+      const keySuffix = isSecondDayVaishnava ? 'vaishnava' : 'main';
+      addFest(`ekadashi-${lunarSr.purnimantaName}-${paksha}-${keySuffix}`, {
+        name: displayTitle,
         date: dateLabel,
         dayNum: day,
-        time: `सूर्योदय: ${solar.sunrise} (पारण अगले दिन)`,
-        type: "एकादशी व्रत",
-        hinduDate: `${lunarSr.purnimantaName} ${pakshaHi} एकादशी`
+        time: winEk.durationText,
+        type: isSecondDayVaishnava ? "वैष्णव एकादशी" : "एकादशी महाव्रत",
+        hinduDate: `${lunarSr.purnimantaName} ${ekPakshaHi} एकादशी`,
+        category: 'ekadashi',
+        startTime: winEk.startStr,
+        endTime: winEk.endStr,
+        durationText: winEk.durationText,
+        pujaWindow: paranaStr,
+        hasDosh: hasEkDosh,
+        doshStatus: ekDoshStatus,
+        doshDetail: ekDoshDetail
       });
     }
+
+    // 5. ALL Monthly Pradosh Vrat (Trayodashi at Pradosh Kaal sunset..sunset+96m)
     if (tIdxPr === 12 || tIdxPr === 27) {
       const pLabel = tIdxPr === 12 ? 'शुक्ल' : 'कृष्ण';
       if (!(mPr === 7 && tIdxPr === 27 && !lunarPr.isAdhik)) {
-        addFest(`pradosh-${lunarPr.purnimantaName}-${pLabel}`, {
-          name: `प्रदोष व्रत (${pLabel})`,
-          date: dateLabel,
-          dayNum: day,
-          time: `प्रदोष काल: ${solar.sunset} से 2 घड़ी तक`,
-          type: "पाक्षिक व्रत",
-          hinduDate: `${lunarPr.purnimantaName} ${pLabel} त्रयोदशी`
-        });
+        const vaarPrefix =
+          weekday === 1 ? 'सोम प्रदोष व्रत' :
+          weekday === 2 ? 'भौम प्रदोष व्रत' :
+          weekday === 6 ? 'शनि प्रदोष व्रत' :
+          weekday === 0 ? 'भानु प्रदोष व्रत' :
+          weekday === 3 ? 'सौम्य (बुध) प्रदोष व्रत' :
+          weekday === 4 ? 'गुरु प्रदोष व्रत' : 'भृगु (शुक्र) प्रदोष व्रत';
+
+        const specialYogaNote =
+          weekday === 1 ? 'सोम प्रदोष (इच्छापूर्ति व चंद्र बल हेतु अति पावन)' :
+          weekday === 2 ? 'भौम प्रदोष (रोग एवं ऋण मुक्ति हेतु विशेष)' :
+          weekday === 6 ? 'शनि प्रदोष (संतान सुख व शनि शांति हेतु महायोग)' : `${vaarsText(weekday)} प्रदोष व्रत`;
+
+        addFest(`pradosh-${lunarPr.purnimantaName}-${pLabel}`, makeLunarEntry(tIdxPr, solar.sunsetRaw + 30, {
+          name: `${vaarPrefix} (${pLabel} त्रयोदशी)`,
+          type: "त्रयोदशी / प्रदोष",
+          category: 'pradosh',
+          hinduDate: `${lunarPr.purnimantaName} ${pLabel} त्रयोदशी`,
+          pujaWindow: `प्रदोष काल शिव पूजा: ${solar.sunset} से ${formatMinutesTo12HourTime(solar.sunsetRaw + 96)}`,
+          pujaStartMin: solar.sunsetRaw,
+          pujaEndMin: solar.sunsetRaw + 96,
+          bhadraCritical: false,
+          baseDoshNote: `${specialYogaNote} — सायंकाल त्रयोदशी व्यापिनी होने से पूर्णतः शुद्ध है।`
+        }));
       }
     }
+
+    // 6. ALL Monthly Chaturthi Vrats: Sankashti (Krishna Evening) & Vinayaka (Shukla Madhyahna)
+    if (tIdxEv === 18 && !(mEv === 7 && !lunarEv.isAdhik)) {
+      const sankName = lunarEv.isAdhik
+        ? `अधिक मास संकष्टी चतुर्थी`
+        : (SANKASHTI_CHATURTHI_NAMES[mEv] || `संकष्टी गणेश चतुर्थी`);
+      const isAngarki = weekday === 2;
+      addFest(`sankashti-${lunarEv.purnimantaName}`, makeLunarEntry(18, solar.sunsetRaw + 90, {
+        name: isAngarki ? `अंगारकी ${sankName}` : sankName,
+        type: isAngarki ? "अंगारकी महायोग" : "चतुर्थी व्रत",
+        category: 'chaturthi_panchami',
+        hinduDate: `${lunarEv.purnimantaName} कृष्ण चतुर्थी`,
+        pujaWindow: `चन्द्रोदय अर्घ्य व गणेश पूजन: सायं ${solar.sunset} के पश्चात`,
+        pujaStartMin: solar.sunsetRaw,
+        pujaEndMin: solar.sunsetRaw + 240,
+        bhadraCritical: false,
+        baseDoshNote: isAngarki ? "मंगलवार युता अंगारकी संकष्टी — वर्ष भर की चतुर्थी के समान महाफलदायी व निर्दोष!" : "संकष्टी कृष्ण चतुर्थी भद्रा-रहित व शुद्ध है।"
+      }));
+    }
+    if (tIdxNoon === 3 && !(mNoon === 5 && !lunarNoon.isAdhik) && !(mNoon === 7 && !lunarNoon.isAdhik)) {
+      addFest(`vinayaka-chaturthi-${lunarNoon.purnimantaName}`, makeLunarEntry(3, noonMin, {
+        name: "विनायक चतुर्थी (वरद चतुर्थी)",
+        type: "चतुर्थी व्रत",
+        category: 'chaturthi_panchami',
+        hinduDate: `${lunarNoon.purnimantaName} शुक्ल चतुर्थी`,
+        pujaWindow: `मध्याह्न गणेश पूजा: ${formatMinutesTo12HourTime(noonMin - 60)} से ${formatMinutesTo12HourTime(noonMin + 60)}`,
+        pujaStartMin: noonMin - 60,
+        pujaEndMin: noonMin + 60,
+        bhadraCritical: false,
+        baseDoshNote: "मध्याह्न काल में शुक्ल चतुर्थी श्रेष्ठ है (रात्रि में चंद्र दर्शन वर्जित माना जाता है; द्वितीयार्ध में भद्रा रहती है)।"
+      }));
+    }
+
+    // 7. ALL Monthly Panchami Vrats (Shukla & Krishna)
+    if ((tIdxNoon === 4 || tIdxSr === 4) && !(mNoon === 4 && !lunarNoon.isAdhik) && !(mNoon === 5 && !lunarNoon.isAdhik) && !(mNoon === 7 && !lunarNoon.isAdhik) && !(mNoon === 8 && !lunarNoon.isAdhik) && !(mNoon === 10 && !lunarNoon.isAdhik)) {
+      const pName = (lunarNoon.purnimantaIndex === 7 && !lunarNoon.isAdhik) ? "लाभ पंचमी" : "शुक्ल पंचमी व्रत";
+      addFest(`shukla-panchami-${lunarNoon.purnimantaName}`, makeLunarEntry(4, noonMin, {
+        name: pName,
+        type: "पंचमी तिथि",
+        category: 'chaturthi_panchami',
+        hinduDate: `${lunarNoon.purnimantaName} शुक्ल पंचमी`,
+        pujaWindow: `प्रातः/मध्याह्न पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+        pujaStartMin: solar.sunriseRaw,
+        pujaEndMin: noonMin,
+        baseDoshNote: "शुक्ल पंचमी नाग एवं श्री पूजन हेतु पूर्णतः शुद्ध (भद्रा रहित) है।"
+      }));
+    }
+    if (tIdxSr === 19 || tIdxNoon === 19) {
+      const krName = (mPurnimanta === 0 && !lunarSr.isAdhik) ? "रंग पंचमी" : "कृष्ण पंचमी";
+      const krDateTitle = `${lunarSr.purnimantaName} कृष्ण पंचमी`;
+      addFest(`krishna-panchami-${lunarSr.purnimantaName}`, makeLunarEntry(19, noonMin, {
+        name: krName,
+        type: "पंचमी तिथि",
+        category: 'chaturthi_panchami',
+        hinduDate: krDateTitle,
+        pujaWindow: `प्रातः स्नान व देव पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+        pujaStartMin: solar.sunriseRaw,
+        pujaEndMin: noonMin,
+        baseDoshNote: "कृष्ण पंचमी भद्रा-रहित व नित्य देव-उपासना हेतु शुद्ध है।"
+      }));
+    }
+
+    // 8. Monthly Masik Shivaratri & Durgashtami / Kalashtami
     if (tIdxNi === 28 && !(mNi === 11 && !lunarNi.isAdhik)) {
-      addFest(`shivaratri-${lunarNi.purnimantaName}`, {
+      const shWin = getTithiBoundaryWindow(dt, 28, midNightMin, system);
+      const shDosh = inspectVratDosh(dt, shWin.startMin, shWin.endMin, system);
+      addFest(`shivaratri-${lunarNi.purnimantaName}`, makeLunarEntry(28, midNightMin, {
         name: "मासिक शिवरात्रि",
-        date: dateLabel,
-        dayNum: day,
-        time: `निशीथ काल शिव पूजन`,
         type: "पाक्षिक व्रत",
-        hinduDate: `${lunarNi.purnimantaName} कृष्ण चतुर्दशी`
-      });
+        category: 'major',
+        hinduDate: `${lunarNi.purnimantaName} कृष्ण चतुर्दशी`,
+        pujaWindow: `निशीथ काल शिव पूजन: ${formatMinutesTo12HourTime(midNightMin - 24)} से ${formatMinutesTo12HourTime(midNightMin + 24)}`,
+        extraDoshOverride: {
+          hasDosh: false,
+          doshStatus: shDosh.hasPanchak ? `शुद्ध व्रत (${shDosh.panchakType} योग)` : 'दोष रहित (शिव पूजन में भद्रा बाधक नहीं)',
+          doshDetail: shDosh.hasBhadra
+            ? `निशीथ व्यापिनी चतुर्दशी मासिक शिवरात्रि हेतु शुद्ध है (पूर्वार्ध में ${shDosh.bhadraStartStr} - ${shDosh.bhadraEndStr} तक भद्रा होने पर भी शिव पूजन निर्दोष है)।`
+            : 'मासिक शिवरात्रि पूर्णतः भद्रा-रहित एवं शुद्ध है।'
+        }
+      }));
     }
-    if (!addedSpecialPurnima && tIdxSr === 14) {
-      addFest(`purnima-${lunarSr.amantaName}`, {
-        name: `${lunarSr.amantaName} पूर्णिमा`,
-        date: dateLabel,
-        dayNum: day,
-        time: `सूर्योदय: ${solar.sunrise}`,
-        type: "पूर्णिमा",
-        hinduDate: `${lunarSr.amantaName} शुक्ल पक्ष`
-      });
+    if ((tIdxSr === 7 || tIdxNoon === 7) && !(mPurnimanta === 6 && !lunarSr.isAdhik) && !(mNoon === 5 && !lunarNoon.isAdhik)) {
+      addFest(`durgashtami-${lunarNoon.purnimantaName}`, makeLunarEntry(7, noonMin, {
+        name: "मासिक दुर्गाष्टमी",
+        type: "मासिक व्रत",
+        category: 'major',
+        hinduDate: `${lunarNoon.purnimantaName} शुक्ल अष्टमी`,
+        pujaWindow: `प्रातः/मध्याह्न देवी पूजन: ${solar.sunrise} से ${solar.localNoon}`,
+        pujaStartMin: solar.sunriseRaw,
+        pujaEndMin: noonMin,
+        bhadraCritical: false
+      }));
     }
-    if (!addedSpecialAmavasya && tIdxSr === 29) {
-      addFest(`amavasya-${lunarSr.purnimantaName}`, {
-        name: `${lunarSr.purnimantaName} अमावस्या`,
-        date: dateLabel,
-        dayNum: day,
-        time: `स्नान-दान एवं पितृ तर्पण`,
-        type: "अमावस्या",
-        hinduDate: `${lunarSr.purnimantaName} कृष्ण पक्ष`
-      });
+    if (tIdxNi === 22 && !(mNi === 5 && !lunarNi.isAdhik) && !(mNi === 7 && !lunarNi.isAdhik) && !(mPurnimanta === 0 && !lunarSr.isAdhik)) {
+      addFest(`kalashtami-${lunarNi.purnimantaName}`, makeLunarEntry(22, midNightMin, {
+        name: "मासिक कालाष्टमी (भैरवाष्टमी)",
+        type: "मासिक व्रत",
+        category: 'major',
+        hinduDate: `${lunarNi.purnimantaName} कृष्ण अष्टमी`,
+        pujaWindow: `रात्रि कालभैरव पूजन: ${solar.sunset} से ${formatMinutesTo12HourTime(midNightMin + 24)}`,
+        pujaStartMin: solar.sunsetRaw,
+        pujaEndMin: midNightMin + 24,
+        baseDoshNote: "रात्रि व्यापिनी कृष्ण अष्टमी भैरव उपासना हेतु शुद्ध है।"
+      }));
+    }
+
+    // 9. ALL Monthly Purnima & Amavasya (exact timing + Bhadra + Somvati/Shanishchari)
+    if (!addedSpecialPurnima && (tIdxSr === 14 || (tIdxSr === 13 && tIdxNextSr === 15))) {
+      const pName = lunarSr.isAdhik
+        ? `अधिक ${lunarSr.amantaName.replace('अधिक ', '')} पूर्णिमा`
+        : (PURNIMA_NAMES[lunarSr.amantaIndex] || `${lunarSr.amantaName} पूर्णिमा`);
+      addFest(`purnima-${lunarSr.amantaName}`, makeLunarEntry(14, solar.sunriseRaw, {
+        name: pName,
+        type: "पूर्णिमा महाव्रत",
+        category: 'purnima_amavasya',
+        hinduDate: `${lunarSr.amantaName} शुक्ल पूर्णिमा`,
+        pujaWindow: `स्नान-दान (${solar.sunrise}) एवं सत्यनारायण/चन्द्र पूजन (प्रदोष/सायं)`,
+        pujaStartMin: solar.sunriseRaw,
+        pujaEndMin: solar.sunsetRaw + 60,
+        bhadraCritical: false,
+        baseDoshNote: "पूर्णिमा के पूर्वार्ध में प्रायः भद्रा रहती है; स्नान-दान व सत्यनारायण कथा शुद्ध एवं शुभ हैं।"
+      }));
+    }
+
+    if (!addedSpecialAmavasya && (tIdxSr === 29 || (tIdxSr === 28 && tIdxNextSr === 0))) {
+      const amaPrefix =
+        weekday === 1 ? 'सोमवती अमावस्या • ' :
+        weekday === 2 ? 'भौमवती अमावस्या • ' :
+        weekday === 6 ? 'शनैश्चरी (शनि) अमावस्या • ' : '';
+      const baseAmaName = lunarSr.isAdhik
+        ? `अधिक ${lunarSr.purnimantaName.replace('अधिक ', '')} अमावस्या`
+        : (AMAVASYA_SPECIAL_NAMES[lunarSr.purnimantaIndex] || `${lunarSr.purnimantaName} अमावस्या`);
+      const fullAmaName = amaPrefix ? `${amaPrefix}${baseAmaName}` : baseAmaName;
+      addFest(`amavasya-${lunarSr.purnimantaName}`, makeLunarEntry(29, solar.sunriseRaw, {
+        name: fullAmaName,
+        type: amaPrefix ? "विशेष योग अमावस्या" : "अमावस्या",
+        category: 'purnima_amavasya',
+        hinduDate: `${lunarSr.purnimantaName} कृष्ण अमावस्या`,
+        pujaWindow: `पवित्र स्नान, दान एवं पितृ तर्पण: ${solar.sunrise} से ${formatMinutesTo12HourTime(noonMin + 90)}`,
+        pujaStartMin: solar.sunriseRaw,
+        pujaEndMin: noonMin + 90,
+        baseDoshNote: amaPrefix
+          ? `${amaPrefix.replace(' • ', '')} होने से पितृ तर्पण व स्नान-दान का फल सहस्र गुना तथा पूर्णतः दोष रहित है।`
+          : "अमावस्या भद्रा-रहित होती है; पितृ तर्पण व स्नान-दान हेतु पूर्णतः शुद्ध।"
+      }));
     }
   }
 
   return festivals.sort((a, b) => a.dayNum - b.dayNum);
+}
+
+function vaarsText(weekday: number): string {
+  return HINDI_WEEKDAY_SHORT[weekday] || '';
 }
 
 export interface DynamicMuhuratCategory {
