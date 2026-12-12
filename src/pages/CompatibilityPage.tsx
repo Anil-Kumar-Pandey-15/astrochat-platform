@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { getCompatibility, zodiacSigns } from '@/data/zodiacSigns';
 import { calculateGunaMilan, calculateDetailedMatching, HINDI_NAKSHATRAS, NAKSHATRAS } from '@/lib/astroEngine';
-import { INDIAN_CITIES } from '@/data/citiesData';
+import { ALL_CITIES } from '@/data/citiesData';
 import { Heart, Sparkles, AlertCircle, FileText, CheckCircle2, XCircle, Users, Calendar, Clock, MapPin, Search } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -67,9 +67,15 @@ const CompatibilityPage = () => {
     }
 
     try {
+      const parseLocalDate = (dob: string) => {
+        const [y, m, d] = dob.split('-').map(Number);
+        const dt = new Date(y, (m || 1) - 1, d || 1);
+        dt.setFullYear(y);
+        return dt;
+      };
       const res = calculateDetailedMatching(
-        brideName, new Date(brideDob), brideTime, brideCity.lat, brideCity.lng,
-        groomName, new Date(groomDob), groomTime, groomCity.lat, groomCity.lng
+        brideName, parseLocalDate(brideDob), brideTime, brideCity.lat, brideCity.lng,
+        groomName, parseLocalDate(groomDob), groomTime, groomCity.lat, groomCity.lng
       );
       setMilanResult(res);
       toast.success(language === 'en' ? "Detailed Ashtakoot Guna Milan calculated!" : "विस्तृत अष्टकूट गुण मिलान की गणना पूर्ण हुई!");
@@ -185,17 +191,18 @@ const CompatibilityPage = () => {
                           </div>
                           {showBrideCityDropdown && (
                             <div className="absolute left-0 right-0 mt-1 bg-purple-950/95 border border-purple-900/60 rounded-md shadow-lg max-h-[150px] overflow-y-auto z-50 divide-y divide-purple-900/20">
-                              {INDIAN_CITIES.filter(city => 
+                              {ALL_CITIES.filter(city => 
                                 city.name.toLowerCase().includes(brideCitySearch.toLowerCase()) || 
                                 city.state.toLowerCase().includes(brideCitySearch.toLowerCase())
                               ).length > 0 ? (
-                                INDIAN_CITIES.filter(city => 
+                                ALL_CITIES.filter(city => 
                                   city.name.toLowerCase().includes(brideCitySearch.toLowerCase()) || 
                                   city.state.toLowerCase().includes(brideCitySearch.toLowerCase())
                                 ).map(city => (
                                   <button
                                     type="button"
                                     key={`${city.name}-${city.state}`}
+                                    onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
                                       setBrideCity(city);
                                       setBrideCitySearch(city.name);
@@ -287,17 +294,18 @@ const CompatibilityPage = () => {
                           </div>
                           {showGroomCityDropdown && (
                             <div className="absolute left-0 right-0 mt-1 bg-purple-950/95 border border-purple-900/60 rounded-md shadow-lg max-h-[150px] overflow-y-auto z-50 divide-y divide-purple-900/20">
-                              {INDIAN_CITIES.filter(city => 
+                              {ALL_CITIES.filter(city => 
                                 city.name.toLowerCase().includes(groomCitySearch.toLowerCase()) || 
                                 city.state.toLowerCase().includes(groomCitySearch.toLowerCase())
                               ).length > 0 ? (
-                                INDIAN_CITIES.filter(city => 
+                                ALL_CITIES.filter(city => 
                                   city.name.toLowerCase().includes(groomCitySearch.toLowerCase()) || 
                                   city.state.toLowerCase().includes(groomCitySearch.toLowerCase())
                                 ).map(city => (
                                   <button
                                     type="button"
                                     key={`${city.name}-${city.state}`}
+                                    onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
                                       setGroomCity(city);
                                       setGroomCitySearch(city.name);
@@ -489,75 +497,74 @@ const CompatibilityPage = () => {
                         <p className="text-slate-300 leading-normal">{milanResult.dashaSandhiStatus}</p>
                       </div>
 
-                      {/* Ashtakoot Grid */}
+                      {/* Detailed Ashtakoot Grid */}
                       <div>
                         <h4 className="font-semibold text-purple-300 text-sm mb-3 flex items-center">
                           <FileText className="mr-2 h-4 w-4" />
-                          {language === 'en' ? 'Ashtakoot Breakdown' : 'अष्टकूट मिलान अंक तालिका'}
+                          {language === 'en' ? 'Ashtakoot Breakdown (Detailed)' : 'विस्तृत अष्टकूट गुण मिलान तालिका (सभी 8 कूट)'}
                         </h4>
                         <div className="overflow-x-auto border border-purple-900/20 rounded">
                           <table className="w-full text-xs text-left">
                             <thead className="bg-purple-950/30 text-purple-200">
                               <tr>
-                                <th className="p-2.5 font-semibold">कूटा (Koota)</th>
-                                <th className="p-2.5 font-semibold">अधिकतम अंक</th>
-                                <th className="p-2.5 font-semibold">प्राप्त अंक</th>
+                                <th className="p-2.5 font-semibold">कूट (Koota)</th>
+                                <th className="p-2.5 font-semibold">वधू</th>
+                                <th className="p-2.5 font-semibold">वर</th>
+                                <th className="p-2.5 font-semibold text-center">अधिकतम</th>
+                                <th className="p-2.5 font-semibold text-center">प्राप्त</th>
+                                <th className="p-2.5 font-semibold">जीवन का क्षेत्र</th>
                                 <th className="p-2.5 font-semibold">स्थिति</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-purple-900/10">
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">वर्ण (Varna) - मानसिक विकास</td>
-                                <td className="p-2.5 text-slate-400">1</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.varnaScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.varnaScore > 0 ? "शुभ" : "अशुभ"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">वश्य (Vashya) - आपसी आकर्षण</td>
-                                <td className="p-2.5 text-slate-400">2</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.vashyaScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.vashyaScore >= 1.5 ? "उत्तम" : milanResult.gunaMilan.vashyaScore > 0 ? "मध्यम" : "शून्य"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">तारा (Tara) - स्वास्थ्य व आयु</td>
-                                <td className="p-2.5 text-slate-400">3</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.taraScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.taraScore === 3 ? "अमृत" : milanResult.gunaMilan.taraScore > 0 ? "मध्यम" : "अशुभ"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">योनि (Yoni) - शारीरिक अनुकूलता</td>
-                                <td className="p-2.5 text-slate-400">4</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.yoniScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.yoniScore === 4 ? "परम मित्र" : milanResult.gunaMilan.yoniScore > 1 ? "सामान्य" : "शत्रु योनि"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">ग्रह मैत्री (Graha Maitri) - वैचारिक मित्र</td>
-                                <td className="p-2.5 text-slate-400">5</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.maitriScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.maitriScore >= 4 ? "परम मित्र" : milanResult.gunaMilan.maitriScore >= 2 ? "तटस्थ" : "शत्रु"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">गण (Gana) - स्वभाव व व्यवहार</td>
-                                <td className="p-2.5 text-slate-400">6</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.ganaScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.ganaScore === 6 ? "अनुकूल" : milanResult.gunaMilan.ganaScore > 0 ? "मध्यम" : "विपरीत स्वभाव"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">भकूट (Bhakoot) - समृद्धि व प्रेम</td>
-                                <td className="p-2.5 text-slate-400">7</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.bhakootScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.bhakootDosha ? <span className="text-rose-400">भकूट महादोष</span> : "शुभ योग"}</td>
-                              </tr>
-                              <tr className="hover:bg-purple-900/5">
-                                <td className="p-2.5 font-medium text-slate-300">नाड़ी (Nadi) - स्वास्थ्य व संतान</td>
-                                <td className="p-2.5 text-slate-400">8</td>
-                                <td className="p-2.5 text-purple-300 font-bold">{milanResult.gunaMilan.nadiScore}</td>
-                                <td className="p-2.5">{milanResult.gunaMilan.nadiDosha ? <span className="text-rose-400">नाड़ी महादोष</span> : "उत्तम स्वास्थ्य"}</td>
+                              {(milanResult.gunaMilan.details || []).map((item: any) => (
+                                <tr key={item.key} className="hover:bg-purple-900/5">
+                                  <td className="p-2.5 font-medium text-slate-200">{item.name}</td>
+                                  <td className="p-2.5 text-pink-300">{item.brideValue}</td>
+                                  <td className="p-2.5 text-sky-300">{item.groomValue}</td>
+                                  <td className="p-2.5 text-center text-slate-400">{item.maxScore}</td>
+                                  <td className="p-2.5 text-center text-purple-300 font-bold">{item.score}</td>
+                                  <td className="p-2.5 text-slate-300">{item.area}</td>
+                                  <td className={`p-2.5 font-semibold ${item.score === 0 ? 'text-rose-400' : item.score >= item.maxScore * 0.7 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                                    {item.status}
+                                  </td>
+                                </tr>
+                              ))}
+                              <tr className="bg-purple-950/40 font-bold text-purple-200">
+                                <td className="p-2.5" colSpan={3}>कुल योग (Total Guna)</td>
+                                <td className="p-2.5 text-center">36</td>
+                                <td className="p-2.5 text-center text-amber-300 text-sm">{milanResult.gunaMilan.score}</td>
+                                <td className="p-2.5" colSpan={2}>{milanResult.gunaMilan.compatibilityPercentage}% अनुकूलता</td>
                               </tr>
                             </tbody>
                           </table>
                         </div>
                       </div>
+
+                      {/* Detailed Explanation Cards for Each of the 8 Kootas */}
+                      {milanResult.gunaMilan.details && (
+                        <div className="space-y-3 pt-2">
+                          <h4 className="font-semibold text-purple-300 text-sm">
+                            सभी 8 कूटों की विस्तृत जानकारी एवं गणना कारण
+                          </h4>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {milanResult.gunaMilan.details.map((item: any) => (
+                              <div key={item.key} className="p-3 rounded-lg bg-black/25 border border-purple-900/20 text-xs space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-purple-200">{item.name} — {item.score}/{item.maxScore}</span>
+                                  <span className={`text-[10px] px-2 py-0.5 rounded border ${item.score === 0 ? 'bg-rose-950/40 text-rose-300 border-rose-700/40' : 'bg-emerald-950/30 text-emerald-300 border-emerald-700/30'}`}>
+                                    {item.status}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  वधू: <strong className="text-pink-300">{item.brideValue}</strong> • वर: <strong className="text-sky-300">{item.groomValue}</strong>
+                                </div>
+                                <p className="text-slate-300 leading-relaxed">{item.explanation}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </CardContent>
                   </Card>
                 )}

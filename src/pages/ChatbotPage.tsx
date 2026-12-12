@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Send, User, Bot, HelpCircle, Key, Link2 } from "lucide-react";
+import { Send, User, Bot, HelpCircle, Key, Link2, RefreshCw } from "lucide-react";
 import { toast } from 'sonner';
 
 interface Message {

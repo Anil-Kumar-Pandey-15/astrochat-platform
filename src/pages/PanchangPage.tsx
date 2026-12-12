@@ -7,7 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CalendarIcon, Sun, Moon, Clock, Award, Compass, ShieldAlert, BookOpen, CalendarCheck } from "lucide-react";
+import { CalendarIcon, Sun, Moon, Clock, Award, Compass, ShieldAlert, BookOpen, CalendarCheck, MapPin, LocateFixed, Search, Loader2 } from "lucide-react";
 import { format } from "date-fns";
 import { Input } from '@/components/ui/input';
 import { 
@@ -18,21 +18,58 @@ import {
   calculateHora, 
   calculateChoghadiya, 
   generateSankalpaMantra,
-  formatMinutesToTime
+  formatMinutesTo12HourTime,
+  PanchangData,
+  PanchangSystem,
+  getDynamicFestivalsForMonth,
+  getDynamicMuhuratsForMonth
 } from '@/lib/astroEngine';
 import { toast } from 'sonner';
 
-import { INDIAN_CITIES } from '@/data/citiesData';
-import { Search } from "lucide-react";
+import { INDIAN_CITIES, ALL_CITIES, City } from '@/data/citiesData';
+
+const DEFAULT_CITY: City = INDIAN_CITIES.find(c => c.name === "Patna") || {
+  name: "Patna",
+  state: "Bihar",
+  lat: 25.5941,
+  lng: 85.1376
+};
+
+const formatLocalDateISO = (d: Date) =>
+  `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const parseLocalDateISO = (dateStr: string): Date | null => {
+  const match = /^(\d{1,4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isInteger(y) || y < 1 || y > 9999 || m < 1 || m > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const dt = new Date(0);
+  dt.setFullYear(y, m - 1, day);
+  dt.setHours(12, 0, 0, 0);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== day) {
+    return null;
+  }
+  return dt;
+};
 
 const PanchangPage = () => {
   const { t, language } = useTranslation();
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedCity, setSelectedCity] = useState<string>("Delhi");
-  const [citySearch, setCitySearch] = useState("Delhi");
+  const [selectedDate, setSelectedDate] = useState<string>(() => formatLocalDateISO(new Date()));
+  const [yearInput, setYearInput] = useState<string>(() => String(new Date().getFullYear()));
+  const [selectedCityObj, setSelectedCityObj] = useState<City>(DEFAULT_CITY);
+  const [citySearch, setCitySearch] = useState(`${DEFAULT_CITY.name}, ${DEFAULT_CITY.state}`);
+  const [isEditingCity, setIsEditingCity] = useState(false);
   const [showCityDropdown, setShowCityDropdown] = useState(false);
+  const [remoteCities, setRemoteCities] = useState<City[]>([]);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
+  const [isLocatingGPS, setIsLocatingGPS] = useState(false);
+  const [panchangSystem, setPanchangSystem] = useState<PanchangSystem>('surya_siddhanta');
   
-  const [panchang, setPanchang] = useState<any>(null);
+  const [panchang, setPanchang] = useState<PanchangData | null>(null);
   const [muhurats, setMuhurats] = useState<any[]>([]);
   const [horas, setHoras] = useState<any[]>([]);
   const [choghadiya, setChoghadiya] = useState<any[]>([]);
@@ -42,172 +79,223 @@ const PanchangPage = () => {
   const [rahuTime, setRahuTime] = useState<string>('');
   const [yamaTime, setYamaTime] = useState<string>('');
   const [gulikaTime, setGulikaTime] = useState<string>('');
+  const [isWednesday, setIsWednesday] = useState<boolean>(false);
   const [liveTime, setLiveTime] = useState<string>('');
 
   const isToday = (dateStr: string) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    return dateStr === todayStr;
+    return dateStr === formatLocalDateISO(new Date());
+  };
+
+  // Filtered built-in cities (Indian cities prioritized; shows all Indian cities when box is focused without typing)
+  const localMatches = React.useMemo(() => {
+    const q = isEditingCity ? citySearch.trim().toLowerCase() : '';
+    if (!q) return INDIAN_CITIES;
+    return ALL_CITIES.filter(city =>
+      city.name.toLowerCase().includes(q) ||
+      city.state.toLowerCase().includes(q)
+    );
+  }, [citySearch, isEditingCity]);
+
+  // Live India geocoding fallback when user types a town/village not in built-in list
+  useEffect(() => {
+    if (!isEditingCity) {
+      setRemoteCities([]);
+      return;
+    }
+    const q = citySearch.trim();
+    if (q.length < 3 || localMatches.length >= 3) {
+      setRemoteCities([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingRemote(true);
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=6&addressdetails=1&q=${encodeURIComponent(q)}`,
+          { signal: controller.signal, headers: { 'Accept-Language': 'en' } }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const mapped: City[] = (Array.isArray(data) ? data : []).map((item: any) => {
+          const addr = item.address || {};
+          const placeName = addr.city || addr.town || addr.village || addr.county || item.display_name?.split(',')[0] || q;
+          const stateName = addr.state || 'India';
+          return {
+            name: placeName,
+            state: stateName,
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon)
+          };
+        }).filter((c: City) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+        setRemoteCities(mapped);
+      } catch {
+        // Ignore abort / offline fallback
+      } finally {
+        setIsSearchingRemote(false);
+      }
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [citySearch, isEditingCity, localMatches.length]);
+
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error(language === 'en' ? 'Geolocation not supported' : 'ब्राउज़र लोकेशन उपलब्ध नहीं है');
+      return;
+    }
+    setIsLocatingGPS(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(4));
+        const lng = Number(pos.coords.longitude.toFixed(4));
+        let cityName = 'Current Location';
+        let stateName = 'India';
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const addr = data.address || {};
+            cityName = addr.city || addr.town || addr.village || addr.state_district || cityName;
+            stateName = addr.state || stateName;
+          }
+        } catch {
+          // Keep fallback coordinates label
+        }
+        const customCity: City = { name: cityName, state: stateName, lat, lng };
+        setSelectedCityObj(customCity);
+        setCitySearch(`${customCity.name}, ${customCity.state}`);
+        setIsEditingCity(false);
+        setShowCityDropdown(false);
+        setIsLocatingGPS(false);
+        toast.success(language === 'en' ? `Location set to ${cityName}` : `स्थान सेट: ${cityName}, ${stateName}`);
+      },
+      () => {
+        setIsLocatingGPS(false);
+        toast.error(language === 'en' ? 'Could not access GPS location' : 'लोकेशन प्राप्त नहीं हो सकी');
+      },
+      { timeout: 8000 }
+    );
   };
 
   useEffect(() => {
+    const parsedDate = parseLocalDateISO(selectedDate);
+    if (!parsedDate) return;
+
     const isTodayVal = isToday(selectedDate);
-    
+
     const runCalculation = () => {
-      const cityObj = INDIAN_CITIES.find(c => c.name === selectedCity) || INDIAN_CITIES[0];
+      const cityObj = selectedCityObj;
       const now = new Date();
-      
+
       if (isTodayVal) {
         setLiveTime(now.toLocaleTimeString(language === 'en' ? 'en-US' : 'hi-IN'));
       } else {
         setLiveTime('');
       }
 
-      // If selected date is today, use new Date() for live second calculations
-      const dateObj = isTodayVal ? now : new Date(selectedDate + 'T12:00:00');
-      
+      const dateObj = isTodayVal ? now : parsedDate;
+      const dayOfWeek = dateObj.getDay();
+      setIsWednesday(dayOfWeek === 3);
+
       // Calculate Panchang
-      const pData = getFullPanchang(dateObj, cityObj.lat, cityObj.lng);
+      const pData = getFullPanchang(dateObj, cityObj.lat, cityObj.lng, panchangSystem);
       setPanchang(pData);
 
       // Calculate solar raw times for Muhurat splits
       const solarTimes = calculateSunriseSunset(dateObj, cityObj.lat, cityObj.lng);
-      
+
       // Calculate 30 Muhurats
       const mData = calculateMahamuhurats(solarTimes.sunriseRaw, solarTimes.sunsetRaw);
       setMuhurats(mData);
 
       // Calculate Hora
-      const hData = calculateHora(solarTimes.sunriseRaw, dateObj.getDay());
+      const hData = calculateHora(solarTimes.sunriseRaw, dayOfWeek);
       setHoras(hData);
 
       // Calculate Choghadiya
-      const cData = calculateChoghadiya(solarTimes.sunriseRaw, solarTimes.sunsetRaw, dateObj.getDay());
+      const cData = calculateChoghadiya(solarTimes.sunriseRaw, solarTimes.sunsetRaw, dayOfWeek);
       setChoghadiya(cData);
 
       // Sankalpa
-      const sMantra = generateSankalpaMantra(dateObj, cityObj.name, pData);
+      const sMantra = generateSankalpaMantra(dateObj, `${cityObj.name} (${cityObj.state})`, pData);
       setSankalpa(sMantra);
 
       // Dynamic calculations for Abhijit, Rahu, Yamaganda, Gulika based on Sunrise-Sunset
       const dayLength = solarTimes.sunsetRaw - solarTimes.sunriseRaw;
       const dayPart = dayLength / 8;
-      const dayOfWeek = dateObj.getDay();
 
       // Abhijit (8th Muhurat of 15 day divisions)
       const abhijitStart = solarTimes.sunriseRaw + 7 * (dayLength / 15);
       const abhijitEnd = solarTimes.sunriseRaw + 8 * (dayLength / 15);
-      setAbhijitTime(`${formatMinutesToTime(abhijitStart)} - ${formatMinutesToTime(abhijitEnd)}`);
+      setAbhijitTime(`${formatMinutesTo12HourTime(abhijitStart)} - ${formatMinutesTo12HourTime(abhijitEnd)}`);
 
       // Rahu Kaal
       const rahuOctants = [7, 1, 6, 4, 5, 3, 2];
       const rahuStart = solarTimes.sunriseRaw + rahuOctants[dayOfWeek] * dayPart;
-      const rahuEnd = rahuStart + dayPart;
-      setRahuTime(`${formatMinutesToTime(rahuStart)} - ${formatMinutesToTime(rahuEnd)}`);
+      setRahuTime(`${formatMinutesTo12HourTime(rahuStart)} - ${formatMinutesTo12HourTime(rahuStart + dayPart)}`);
 
       // Yamaganda
       const yamaOctants = [4, 3, 2, 1, 0, 6, 5];
       const yamaStart = solarTimes.sunriseRaw + yamaOctants[dayOfWeek] * dayPart;
-      const yamaEnd = yamaStart + dayPart;
-      setYamaTime(`${formatMinutesToTime(yamaStart)} - ${formatMinutesToTime(yamaEnd)}`);
+      setYamaTime(`${formatMinutesTo12HourTime(yamaStart)} - ${formatMinutesTo12HourTime(yamaStart + dayPart)}`);
 
       // Gulika
       const gulikaOctants = [6, 5, 4, 3, 2, 1, 0];
       const gulikaStart = solarTimes.sunriseRaw + gulikaOctants[dayOfWeek] * dayPart;
-      const gulikaEnd = gulikaStart + dayPart;
-      setGulikaTime(`${formatMinutesToTime(gulikaStart)} - ${formatMinutesToTime(gulikaEnd)}`);
+      setGulikaTime(`${formatMinutesTo12HourTime(gulikaStart)} - ${formatMinutesTo12HourTime(gulikaStart + dayPart)}`);
     };
 
     runCalculation();
 
-    const interval = setInterval(() => {
-      runCalculation();
-    }, 1000);
+    const clockInterval = isTodayVal
+      ? setInterval(() => {
+          setLiveTime(new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'hi-IN'));
+        }, 1000)
+      : null;
 
-    return () => clearInterval(interval);
-  }, [selectedDate, selectedCity, language]);
+    const panchangInterval = isTodayVal
+      ? setInterval(runCalculation, 30000)
+      : null;
 
-  // Festivals listing based on month
-  const getFestivals = () => {
-    const m = new Date(selectedDate).getMonth();
-    const festivalsList = [
-      // Jan (0)
-      [
-        { name: "मकर संक्रांति", date: "14 जनवरी", time: "पुण्यकाल: सुबह 07:15 AM से शाम 05:45 PM", type: "प्रमुख पर्व" },
-        { name: "लोहड़ी", date: "13 जनवरी", time: "सायंकाल पूजन: शाम 06:15 PM से रात 08:30 PM", type: "पारंपरिक त्योहार" },
-        { name: "स्वामी विवेकानंद जयंती", date: "12 जनवरी", time: "पूरा दिन (राष्ट्रीय युवा दिवस)", type: "जयंती" },
-        { name: "वसन्त पंचमी", date: "23 जनवरी", time: "सरस्वती पूजा मुहूर्त: सुबह 07:12 AM से दोपहर 12:35 PM", type: "प्रमुख पर्व" }
-      ],
-      // Feb (1)
-      [
-        { name: "महाशिवरात्रि", date: "15 फरवरी", time: "निशीथ काल पूजा: रात 12:09 AM से 01:01 AM", type: "महा व्रत" }
-      ],
-      // Mar (2)
-      [
-        { name: "होलिका दहन", date: "3 मार्च", time: "शुभ मुहूर्त: शाम 06:22 PM से रात 08:45 PM", type: "प्रमुख पर्व" },
-        { name: "होली (धुलंडी)", date: "4 मार्च", time: "प्रतिपदा तिथि: पूरा दिन रंगों का उत्सव", type: "पर्व" },
-        { name: "रंग पंचमी", date: "8 मार्च", time: "पंचमी तिथि: देवी-देवताओं की होली", type: "पर्व" },
-        { name: "चैत्र नवरात्रि प्रारंभ", date: "19 मार्च", time: "कलश स्थापना मुहूर्त: सुबह 06:52 AM से 07:43 AM", type: "नवरात्रि" },
-        { name: "राम नवमी", date: "26 मार्च", time: "मध्याह्न पूजा मुहूर्त: सुबह 11:13 AM से दोपहर 01:41 PM", type: "प्रमुख पर्व" }
-      ],
-      // Apr (3)
-      [
-        { name: "हनुमान जयंती", date: "2 अप्रैल", time: "पूर्णिमा तिथि: मारुति जन्मोत्सव", type: "जयंती" },
-        { name: "अक्षय तृतीया", date: "19 अप्रैल", time: "पूजा मुहूर्त: सुबह 05:45 AM से दोपहर 12:18 PM", type: "अबूझ मुहूर्त" },
-        { name: "मोहिनी एकादशी", date: "27 अप्रैल", time: "पारण: सुबह 05:28 AM से 08:12 AM", type: "एकादशी व्रत" }
-      ],
-      // May (4)
-      [
-        { name: "बुद्ध पूर्णिमा", date: "1 मई", time: "पूर्णिमा तिथि: बुद्ध अवतरण दिवस", type: "पर्व" },
-        { name: "वट सावित्री व्रत", date: "16 मई", time: "पूजा मुहूर्त: सुबह 05:23 AM से दोपहर 02:30 PM", type: "सौभाग्य व्रत" },
-        { name: "गंगा दशहरा", date: "25 मई", time: "दशमी तिथि: गंगा स्नान का महा मुहूर्त", type: "पर्व" }
-      ],
-      // Jun (5)
-      [
-        { name: "निर्जला एकादशी", date: "25 जून", time: "पारण: अगले दिन सुबह 05:24 AM से 08:10 AM", type: "महा व्रत" },
-        { name: "वट पूर्णिका व्रत", date: "29 जून", time: "पूजा मुहूर्त: सुबह 05:23 AM से दोपहर 02:30 PM", type: "सौभाग्य व्रत" }
-      ],
-      // Jul (6)
-      [
-        { name: "जगन्नाथ रथ यात्रा", date: "16 जुलाई", time: "रथ यात्रा प्रस्थान: दोपहर 02:15 PM से", type: "रथोत्सव" },
-        { name: "गुरु पूर्णिमा", date: "29 जुलाई", time: "पूजा मुहूर्त: सुबह 06:45 AM से दोपहर 12:00 PM", type: "प्रमुख पर्व" }
-      ],
-      // Aug (7)
-      [
-        { name: "रक्षा बंधन", date: "28 अगस्त", time: "राखी बांधने का शुभ समय: सुबह 05:57 AM से 09:48 AM", type: "प्रमुख पर्व" }
-      ],
-      // Sep (8)
-      [
-        { name: "श्री कृष्ण जन्माष्टमी", date: "4 सितंबर", time: "निशीथ पूजा मुहूर्त: रात 11:57 PM से 12:43 AM (5 सितंबर)", type: "महा व्रत" },
-        { name: "गणेश चतुर्थी", date: "14 सितंबर", time: "मूर्ति स्थापना मुहूर्त: सुबह 11:03 AM से दोपहर 01:32 PM", type: "प्रमुख पर्व" },
-        { name: "अनंत चतुर्दशी", date: "25 सितंबर", time: "अनंत सूत्र धारण समय: सुबह 06:11 AM से रात 11:06 PM", type: "व्रत" }
-      ],
-      // Oct (9)
-      [
-        { name: "शरद नवरात्रि प्रारंभ", date: "11 अक्टूबर", time: "घटस्थापना मुहूर्त: सुबह 06:21 AM से 08:42 AM", type: "नवरात्रि" },
-        { name: "विजयादशमी / दशहरा", date: "20 अक्टूबर", time: "विजय मुहूर्त: दोपहर 02:01 PM से 02:47 PM", type: "प्रमुख पर्व" },
-        { name: "शरद पूर्णिमा", date: "25 अक्टूबर", time: "लक्ष्मी पूजा मुहूर्त: रात 11:43 PM से 12:35 AM", type: "पर्व" },
-        { name: "करवा चौथ", date: "29 अक्टूबर", time: "चंद्रोदय समय: रात 08:15 PM", type: "पर्व" }
-      ],
-      // Nov (10)
-      [
-        { name: "धनतेरस", date: "6 नवंबर", time: "प्रदोष काल पूजा मुहूर्त: शाम 05:32 PM से रात 08:11 PM", type: "पर्व" },
-        { name: "नरक चतुर्दशी", date: "7 नवंबर", time: "अभ्यंग स्नान मुहूर्त: सुबह 05:14 AM से 06:38 AM", type: "पर्व" },
-        { name: "दीपावली / दिवाली", date: "8 नवंबर", time: "लक्ष्मी पूजा मुहूर्त: शाम 05:31 PM से रात 07:30 PM", type: "प्रमुख पर्व" },
-        { name: "गोवर्धन पूजा", date: "10 नवंबर", time: "पूजा मुहूर्त: सुबह 06:40 AM से 08:50 AM", type: "पर्व" },
-        { name: "भैया दूज", date: "11 नवंबर", time: "टीका लगाने का मुहूर्त: दोपहर 01:10 PM से 03:20 PM", type: "पर्व" },
-        { name: "छठ पूजा (संध्या अर्घ्य)", date: "15 नवंबर", time: "अर्घ्यदान (सूर्यास्त समय): शाम 05:28 PM", type: "महा पर्व" }
-      ],
-      // Dec (11)
-      [
-        { name: "गीता जयंती", date: "20 दिसंबर", time: "मोक्षदा एकादशी के दिन गीता पाठ मुहूर्त", type: "पर्व" },
-        { name: "दत्तात्रेय जयंती", date: "23 दिसंबर", time: "प्रदोष पूजा मुहूर्त: शाम 05:18 PM से रात 08:02 PM", type: "जयंती" }
-      ]
-    ];
-    return festivalsList[m] || [
-      { name: "प्रदोष व्रत", date: "त्रयोदशी तिथि", time: "प्रदोष काल मुहूर्त: शाम 05:30 PM से रात 08:00 PM", type: "पाक्षिक व्रत" },
-      { name: "मासिक शिवरात्रि", date: "चतुर्दशी तिथि", time: "निशीथ काल पूजा: रात 11:55 PM से 12:45 AM", type: "पाक्षिक व्रत" }
-    ];
+    return () => {
+      if (clockInterval) clearInterval(clockInterval);
+      if (panchangInterval) clearInterval(panchangInterval);
+    };
+  }, [selectedDate, selectedCityObj, panchangSystem, language]);
+
+  const parsedSelected = React.useMemo(() => parseLocalDateISO(selectedDate) || new Date(), [selectedDate]);
+  const activeYear = parsedSelected.getFullYear();
+  const activeMonth = parsedSelected.getMonth();
+
+  const applyYearChange = (newYear: number) => {
+    const clamped = Math.max(1, Math.min(9999, Math.floor(newYear)));
+    setYearInput(String(clamped));
+    const maxDay = new Date(0);
+    maxDay.setUTCFullYear(clamped, activeMonth + 1, 0);
+    const safeDay = Math.min(parsedSelected.getDate(), maxDay.getUTCDate());
+    const nextDt = new Date(0);
+    nextDt.setFullYear(clamped, activeMonth, safeDay);
+    nextDt.setHours(12, 0, 0, 0);
+    setSelectedDate(formatLocalDateISO(nextDt));
   };
+
+  // Dynamic Festivals & Muhurats calculated for ANY selected year and month
+  const dynamicFestivals = React.useMemo(
+    () => getDynamicFestivalsForMonth(activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem),
+    [activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem]
+  );
+
+  const dynamicMuhurats = React.useMemo(
+    () => getDynamicMuhuratsForMonth(activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem),
+    [activeYear, activeMonth, selectedCityObj.lat, selectedCityObj.lng, panchangSystem]
+  );
 
 
   return (
@@ -225,66 +313,165 @@ const PanchangPage = () => {
         {/* Filters */}
         <div className="flex flex-col sm:flex-row gap-4 justify-between items-center mb-8 bg-purple-950/15 p-4 rounded-xl border border-purple-900/20">
           <div className="flex flex-wrap gap-4 items-center justify-center sm:justify-start">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-purple-300 uppercase tracking-wider">
                 {language === 'en' ? 'Date' : 'तिथि चुनें'}:
               </span>
               <Input 
-                type="date" 
+                type="date"
+                min="0001-01-01"
+                max="9999-12-31"
                 value={selectedDate} 
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="bg-black/35 border-purple-900/40 text-sm max-w-[170px]"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedDate(val);
+                  const p = parseLocalDateISO(val);
+                  if (p) setYearInput(String(p.getFullYear()));
+                }}
+                className="bg-black/35 border-purple-900/40 text-sm max-w-[165px]"
               />
+              <div className="flex items-center gap-1 bg-black/35 border border-purple-900/40 rounded-md px-1.5 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => applyYearChange(activeYear - 1)}
+                  title={language === 'en' ? 'Previous Year' : 'पिछला वर्ष'}
+                  className="px-1.5 py-0.5 text-[11px] text-purple-300 hover:bg-purple-900/40 rounded"
+                >
+                  -1Y
+                </button>
+                <Input
+                  type="number"
+                  min={1}
+                  max={9999}
+                  value={yearInput}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setYearInput(v);
+                    const n = Number(v);
+                    if (Number.isInteger(n) && n >= 1 && n <= 9999 && v.length >= 1) {
+                      const maxDay = new Date(0);
+                      maxDay.setUTCFullYear(n, activeMonth + 1, 0);
+                      const safeDay = Math.min(parsedSelected.getDate(), maxDay.getUTCDate());
+                      const nextDt = new Date(0);
+                      nextDt.setFullYear(n, activeMonth, safeDay);
+                      nextDt.setHours(12, 0, 0, 0);
+                      setSelectedDate(formatLocalDateISO(nextDt));
+                    }
+                  }}
+                  aria-label="Year"
+                  placeholder="Year"
+                  className="bg-transparent border-0 text-center text-xs font-mono w-[62px] h-6 p-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-amber-300"
+                />
+                <button
+                  type="button"
+                  onClick={() => applyYearChange(activeYear + 1)}
+                  title={language === 'en' ? 'Next Year' : 'अगला वर्ष'}
+                  className="px-1.5 py-0.5 text-[11px] text-purple-300 hover:bg-purple-900/40 rounded"
+                >
+                  +1Y
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    setSelectedDate(formatLocalDateISO(now));
+                    setYearInput(String(now.getFullYear()));
+                  }}
+                  className="px-1.5 py-0.5 text-[10px] font-semibold bg-purple-700/40 text-purple-200 hover:bg-purple-700/60 rounded ml-0.5"
+                >
+                  {language === 'en' ? 'Today' : 'आज'}
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 relative z-50">
               <span className="text-xs font-semibold text-purple-300 uppercase tracking-wider">
                 {language === 'en' ? 'Location' : 'स्थान'}:
               </span>
-              <div className="relative w-[180px]">
+              <div className="relative w-[230px]">
                 <div className="flex items-center bg-black/35 border border-purple-900/40 rounded-md px-2 py-1">
                   <Search className="h-3.5 w-3.5 text-purple-400 mr-1.5 shrink-0" />
                   <Input 
                     type="text"
                     value={citySearch}
                     onChange={(e) => {
+                      setIsEditingCity(true);
                       setCitySearch(e.target.value);
                       setShowCityDropdown(true);
                     }}
-                    onFocus={() => setShowCityDropdown(true)}
-                    onBlur={() => {
-                      setTimeout(() => setShowCityDropdown(false), 250);
+                    onFocus={() => {
+                      setIsEditingCity(false);
+                      setShowCityDropdown(true);
                     }}
-                    placeholder={language === 'en' ? "Search city..." : "शहर खोजें..."}
+                    onBlur={() => {
+                      setTimeout(() => {
+                        setShowCityDropdown(false);
+                        setIsEditingCity(false);
+                        setCitySearch(`${selectedCityObj.name}, ${selectedCityObj.state}`);
+                      }, 250);
+                    }}
+                    placeholder={language === 'en' ? "Search any Indian city..." : "भारत का कोई भी शहर खोजें..."}
                     className="bg-transparent border-0 outline-none p-0 text-xs w-full focus-visible:ring-0 focus-visible:ring-offset-0 h-6 text-slate-100"
                   />
+                  <button
+                    type="button"
+                    onClick={handleUseCurrentLocation}
+                    title={language === 'en' ? "Use current GPS location" : "वर्तमान GPS स्थान चुनें"}
+                    className="ml-1 text-purple-400 hover:text-purple-200 p-1 rounded shrink-0"
+                  >
+                    {isLocatingGPS ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LocateFixed className="h-3.5 w-3.5" />}
+                  </button>
                 </div>
                 {showCityDropdown && (
-                  <div className="absolute left-0 right-0 mt-1 bg-purple-950/95 border border-purple-900/60 rounded-md shadow-lg max-h-[200px] overflow-y-auto z-50 divide-y divide-purple-900/20">
-                    {INDIAN_CITIES.filter(city => 
-                      city.name.toLowerCase().includes(citySearch.toLowerCase()) || 
-                      city.state.toLowerCase().includes(citySearch.toLowerCase())
-                    ).length > 0 ? (
-                      INDIAN_CITIES.filter(city => 
-                        city.name.toLowerCase().includes(citySearch.toLowerCase()) || 
-                        city.state.toLowerCase().includes(citySearch.toLowerCase())
-                      ).map(city => (
-                        <button
-                          key={`${city.name}-${city.state}`}
-                          onClick={() => {
-                            setSelectedCity(city.name);
-                            setCitySearch(city.name);
-                            setShowCityDropdown(false);
-                          }}
-                          className="w-full text-left px-3 py-2 text-[11px] hover:bg-purple-900/40 text-slate-200 transition-colors flex justify-between items-center"
-                        >
-                          <span className="font-medium">{city.name}</span>
-                          <span className="text-[9px] text-purple-400 font-semibold">{city.state}</span>
-                        </button>
-                      ))
-                    ) : (
+                  <div className="absolute left-0 right-0 mt-1 bg-purple-950/95 border border-purple-900/60 rounded-md shadow-lg max-h-[240px] overflow-y-auto z-50 divide-y divide-purple-900/20">
+                    {localMatches.map(city => (
+                      <button
+                        key={`${city.name}-${city.state}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setSelectedCityObj(city);
+                          setCitySearch(`${city.name}, ${city.state}`);
+                          setIsEditingCity(false);
+                          setShowCityDropdown(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 text-[11px] hover:bg-purple-900/40 transition-colors flex justify-between items-center ${
+                          selectedCityObj.name === city.name && selectedCityObj.state === city.state
+                            ? 'bg-purple-900/50 text-amber-300'
+                            : 'text-slate-200'
+                        }`}
+                      >
+                        <span className="font-medium">{city.name}</span>
+                        <span className="text-[9px] text-purple-400 font-semibold">{city.state}</span>
+                      </button>
+                    ))}
+                    {isSearchingRemote && (
+                      <div className="p-2 text-[10px] text-purple-300 flex items-center justify-center gap-1.5">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        {language === 'en' ? 'Searching across India...' : 'भारत में स्थान खोज रहे हैं...'}
+                      </div>
+                    )}
+                    {remoteCities.map((city, i) => (
+                      <button
+                        key={`remote-${city.name}-${i}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setSelectedCityObj(city);
+                          setCitySearch(`${city.name}, ${city.state}`);
+                          setIsEditingCity(false);
+                          setShowCityDropdown(false);
+                        }}
+                        className="w-full text-left px-3 py-2 text-[11px] hover:bg-purple-900/40 text-emerald-200 transition-colors flex justify-between items-center"
+                      >
+                        <span className="font-medium flex items-center gap-1">
+                          <MapPin className="h-3 w-3 text-emerald-400 shrink-0" />
+                          {city.name}
+                        </span>
+                        <span className="text-[9px] text-emerald-400 font-semibold">{city.state}</span>
+                      </button>
+                    ))}
+                    {localMatches.length === 0 && !isSearchingRemote && remoteCities.length === 0 && (
                       <div className="p-2 text-[10px] text-muted-foreground text-center">
-                        {language === 'en' ? "No cities found" : "कोई शहर नहीं मिला"}
+                        {language === 'en' ? "Type 3+ letters to search any Indian location" : "भारत के किसी भी शहर के लिए 3+ अक्षर लिखें"}
                       </div>
                     )}
                   </div>
@@ -293,12 +480,42 @@ const PanchangPage = () => {
             </div>
           </div>
 
-          {liveTime && (
-            <div className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 px-3 py-1.5 rounded-lg text-rose-400 font-mono text-sm font-bold animate-pulse">
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
-              LIVE: {liveTime}
+          <div className="flex items-center gap-2 flex-wrap justify-center">
+            <div className="flex items-center bg-black/40 border border-purple-900/40 rounded-lg p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setPanchangSystem('surya_siddhanta')}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  panchangSystem === 'surya_siddhanta'
+                    ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {language === 'en' ? 'Traditional (Surya Siddhanta)' : 'पारम्परिक (सूर्य सिद्धान्त)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanchangSystem('drik')}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  panchangSystem === 'drik'
+                    ? 'bg-purple-600/35 text-purple-200 border border-purple-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {language === 'en' ? 'Drik Ganita (Lahiri)' : 'दृक् गणित (लाहिड़ी)'}
+              </button>
             </div>
-          )}
+            <Badge variant="outline" className="border-purple-700/50 bg-purple-950/40 text-purple-200 text-xs py-1 px-2.5 flex items-center gap-1">
+              <MapPin className="h-3 w-3 text-amber-400" />
+              {selectedCityObj.name}, {selectedCityObj.state} ({selectedCityObj.lat.toFixed(2)}°N, {selectedCityObj.lng.toFixed(2)}°E)
+            </Badge>
+            {liveTime && (
+              <div className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 px-3 py-1 rounded-lg text-rose-400 font-mono text-xs sm:text-sm font-bold animate-pulse">
+                <span className="h-2 w-2 rounded-full bg-rose-500" />
+                LIVE: {liveTime}
+              </div>
+            )}
+          </div>
         </div>
 
         {panchang && (
@@ -312,17 +529,52 @@ const PanchangPage = () => {
             </TabsList>
 
             {/* Panchang Tab */}
-            <TabsContent value="panchang" className="mt-4">
+            <TabsContent value="panchang" className="mt-4 space-y-6">
+              {/* Samvat, Masa, Paksha, Ayana, Ritu Header Banner */}
+              <div className="bg-gradient-to-r from-amber-950/30 via-purple-950/30 to-indigo-950/30 border border-amber-800/30 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25">
+                    विक्रम संवत् {panchang.vikramSamvat}
+                  </Badge>
+                  <Badge variant="outline" className="border-purple-700/40 text-purple-200">
+                    शक संवत् {panchang.shakaSamvat}
+                  </Badge>
+                  <span className="font-bold text-amber-200">
+                    {panchang.lunarMonth} मास • {panchang.paksha === 'Shukla' ? 'शुक्ल पक्ष' : 'कृष्ण पक्ष'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                  <span className="bg-black/30 px-2.5 py-1 rounded border border-purple-900/30">
+                    {panchang.ayan === 'Uttarayana' ? 'उत्तरायण' : 'दक्षिणायन'}
+                  </span>
+                  {panchang.gola && (
+                    <span className="bg-black/30 px-2.5 py-1 rounded border border-purple-900/30">
+                      {panchang.gola}
+                    </span>
+                  )}
+                  {panchang.ritu && (
+                    <span className="bg-black/30 px-2.5 py-1 rounded border border-purple-900/30">
+                      {panchang.ritu} ऋतु
+                    </span>
+                  )}
+                  {panchang.anandadiYoga && (
+                    <span className="bg-black/30 px-2.5 py-1 rounded border border-purple-900/30 text-amber-300">
+                      आनन्दादि योग: {panchang.anandadiYoga}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Sun & Moon Timings */}
                 <Card className="bg-purple-950/5 border-purple-900/20 md:col-span-1">
                   <CardHeader className="pb-2">
                     <CardTitle className="text-purple-300 text-base flex items-center gap-1.5">
                       <Sun className="h-5 w-5 text-amber-500" />
-                      {language === 'en' ? 'Solar & Lunar Times' : 'सूर्य एवं चंद्र उदय-अस्त'}
+                      {language === 'en' ? 'Solar & Lunar Times' : 'सूर्य एवं मुहूर्त समय'}
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-4 text-sm pt-4">
+                  <CardContent className="space-y-3 text-sm pt-3">
                     <div className="flex justify-between items-center border-b border-purple-900/10 pb-2">
                       <span className="text-muted-foreground">{language === 'en' ? 'Sunrise' : 'सूर्योदय'}</span>
                       <span className="font-semibold text-amber-400">{panchang.sunrise}</span>
@@ -336,13 +588,29 @@ const PanchangPage = () => {
                       <span className="font-semibold text-purple-300">{panchang.localNoon}</span>
                     </div>
                     <div className="flex justify-between items-center border-b border-purple-900/10 pb-2">
-                      <span className="text-muted-foreground">दिवामान (Day Length)</span>
-                      <span className="font-medium text-slate-200">{panchang.divamaan}</span>
+                      <span className="text-muted-foreground">दिवामान / रात्रिमान</span>
+                      <span className="font-medium text-slate-200 text-xs text-right">
+                        {panchang.divamaan} <br /> {panchang.ratrimaan}
+                      </span>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground">रात्रिमान (Night Length)</span>
-                      <span className="font-medium text-slate-200">{panchang.ratrimaan}</span>
-                    </div>
+                    {panchang.brahmaMuhurta && (
+                      <div className="flex justify-between items-center border-b border-purple-900/10 pb-2 text-xs">
+                        <span className="text-muted-foreground">ब्रह्म मुहूर्त</span>
+                        <span className="font-medium text-emerald-300">{panchang.brahmaMuhurta}</span>
+                      </div>
+                    )}
+                    {panchang.godhuliMuhurta && (
+                      <div className="flex justify-between items-center border-b border-purple-900/10 pb-2 text-xs">
+                        <span className="text-muted-foreground">गोधूलि मुहूर्त</span>
+                        <span className="font-medium text-amber-300">{panchang.godhuliMuhurta}</span>
+                      </div>
+                    )}
+                    {panchang.spashtaSurya && (
+                      <div className="flex justify-between items-center text-xs pt-0.5">
+                        <span className="text-muted-foreground">औदयिक स्पष्ट सूर्य</span>
+                        <span className="font-mono text-amber-200">{panchang.spashtaSurya}</span>
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
 
@@ -351,10 +619,10 @@ const PanchangPage = () => {
                   <CardHeader className="pb-2">
                     <CardTitle className="text-purple-300 text-base flex items-center gap-1.5">
                       <Compass className="h-5 w-5 text-purple-400" />
-                      {language === 'en' ? '5 Limbs of Panchang' : 'पंचांग के पांच अंग विवरण'}
+                      {language === 'en' ? '5 Limbs of Panchang' : 'पंचांग के पाँच अंग विवरण (उदयकालीन व परिवर्तन समय)'}
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 text-sm">
+                  <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 text-sm">
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
                       <span className="text-xs text-purple-400 font-bold block mb-1">तिथि (Tithi)</span>
                       <span className="font-medium text-slate-200">{panchang.tithi}</span>
@@ -363,47 +631,100 @@ const PanchangPage = () => {
                           {panchang.tithiEndTime} तक (तदुपरान्त {panchang.tithiNextName})
                         </span>
                       ) : (
-                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन</span>
+                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन (अगले सूर्योदय तक)</span>
+                      )}
+                      {isToday(selectedDate) && panchang.currentTithi && panchang.currentTithi !== panchang.tithi && (
+                        <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                          • वर्तमान में: {panchang.currentTithi}
+                        </span>
                       )}
                     </div>
 
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
                       <span className="text-xs text-purple-400 font-bold block mb-1">नक्षत्र (Nakshatra)</span>
-                      <span className="font-medium text-slate-200">{panchang.nakshatra} ({panchang.nakshatraLords} स्वामी)</span>
+                      <span className="font-medium text-slate-200">
+                        {panchang.nakshatra} {panchang.nakshatraPada ? `(चरण ${panchang.nakshatraPada})` : ''} • {panchang.nakshatraLords}
+                      </span>
                       {panchang.nakshatraEndTime ? (
                         <span className="text-xs text-amber-400 block mt-1">
                           {panchang.nakshatraEndTime} तक (तदुपरान्त {panchang.nakshatraNextName})
                         </span>
                       ) : (
-                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन</span>
+                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन (अगले सूर्योदय तक)</span>
+                      )}
+                      {isToday(selectedDate) && panchang.currentNakshatra && panchang.currentNakshatra !== panchang.nakshatra && (
+                        <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                          • वर्तमान में: {panchang.currentNakshatra} (चरण {panchang.currentNakshatraPada})
+                        </span>
                       )}
                     </div>
 
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
                       <span className="text-xs text-purple-400 font-bold block mb-1">योग (Yoga)</span>
                       <span className="font-medium text-slate-200">{panchang.yoga} योग</span>
+                      {panchang.yogaEndTime ? (
+                        <span className="text-xs text-amber-400 block mt-1">
+                          {panchang.yogaEndTime} तक (तदुपरान्त {panchang.yogaNextName})
+                        </span>
+                      ) : (
+                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन</span>
+                      )}
+                      {isToday(selectedDate) && panchang.currentYoga && panchang.currentYoga !== panchang.yoga && (
+                        <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                          • वर्तमान में: {panchang.currentYoga} योग
+                        </span>
+                      )}
                     </div>
 
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
                       <span className="text-xs text-purple-400 font-bold block mb-1">करण (Karana)</span>
                       <span className="font-medium text-slate-200">{panchang.karana}</span>
+                      {panchang.karanaEndTime ? (
+                        <span className="text-xs text-amber-400 block mt-1">
+                          {panchang.karanaEndTime} तक → {panchang.karanaNextName}
+                          {panchang.karanaSecondEndTime ? ` (${panchang.karanaSecondEndTime} तक → ${panchang.karanaThirdName})` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-amber-400/70 block mt-1">पूर्ण दिन</span>
+                      )}
+                      {isToday(selectedDate) && panchang.currentKarana && panchang.currentKarana !== panchang.karana && (
+                        <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                          • वर्तमान में: {panchang.currentKarana}
+                        </span>
+                      )}
                     </div>
 
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
-                      <span className="text-xs text-purple-400 font-bold block mb-1">वार (Vaar)</span>
+                      <span className="text-xs text-purple-400 font-bold block mb-1">वार एवं संवत्सर (Vaar & Masa)</span>
                       <span className="font-medium text-slate-200">{panchang.vaar}</span>
+                      <span className="text-xs text-slate-400 block mt-1">
+                        पूर्णिमान्त: {panchang.lunarMonth}
+                        {panchang.lunarMonthAmanta && panchang.lunarMonthAmanta !== panchang.lunarMonth ? ` | अमान्त: ${panchang.lunarMonthAmanta}` : ''}
+                      </span>
                     </div>
 
                     <div className="bg-purple-950/20 p-3 rounded-lg border border-purple-900/10">
-                      <span className="text-xs text-purple-400 font-bold block mb-1">चंद्र / सूर्य राशि (Moon & Sun)</span>
-                      <span className="font-medium text-slate-200">चंद्र: {panchang.rashiMoon} | सूर्य: {panchang.rashiSun}</span>
+                      <span className="text-xs text-purple-400 font-bold block mb-1">चंद्र / सूर्य राशि (Moon & Sun Rashi)</span>
+                      <span className="font-medium text-slate-200">
+                        सूर्योदय चंद्र: {panchang.rashiMoon} | सूर्य: {panchang.rashiSun}
+                      </span>
+                      {panchang.rashiMoonEndTime && (
+                        <span className="text-xs text-amber-400 block mt-1">
+                          {panchang.rashiMoonNext} राशि प्रवेश: {panchang.rashiMoonEndTime}
+                        </span>
+                      )}
+                      {isToday(selectedDate) && panchang.currentRashiMoon && panchang.currentRashiMoon !== panchang.rashiMoon && (
+                        <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                          • वर्तमान चंद्र राशि: {panchang.currentRashiMoon}
+                        </span>
+                      )}
                     </div>
                   </CardContent>
                 </Card>
               </div>
 
               {/* Sanskrit GPS Sankalpa lock */}
-              <Card className="bg-purple-950/10 border-purple-900/30 mt-6">
+              <Card className="bg-purple-950/10 border-purple-900/30">
                 <CardHeader className="pb-1">
                   <CardTitle className="text-xs font-semibold tracking-wider text-purple-400 uppercase">
                     {language === 'en' ? 'Sankalpa Mantra (Cosmic Coordinates Lock)' : 'वैदिक संकल्प मंत्र (ब्रह्माण्डीय दिशा ग्रिड)'}
@@ -414,19 +735,19 @@ const PanchangPage = () => {
                 </CardContent>
               </Card>
 
-              {/* Panchak and Gandmool warning flags */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+              {/* Panchak, Gandmool & Bhadra warning flags */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className={`p-4 rounded-lg border flex items-center justify-between ${
                   panchang.panchak 
                     ? 'bg-rose-950/20 border-rose-900/30 text-rose-400' 
                     : 'bg-emerald-950/20 border-emerald-900/30 text-emerald-400'
                 }`}>
                   <div className="flex items-center gap-2">
-                    <ShieldAlert className="h-5 w-5" />
+                    <ShieldAlert className="h-5 w-5 shrink-0" />
                     <div>
-                      <span className="font-bold text-sm block">पंचक विचार (Panchak Status)</span>
+                      <span className="font-bold text-sm block">पंचक विचार (Panchak)</span>
                       <span className="text-xs text-slate-400">
-                        {panchang.panchak ? "पंचक नक्षत्र चालू है (वर्जित कार्य टालें)" : "पंचक दोष मुक्त समय है"}
+                        {panchang.panchakInfo || (panchang.panchak ? "पंचक चालू है (वर्जित कार्य टालें)" : "पंचक दोष मुक्त समय है")}
                       </span>
                     </div>
                   </div>
@@ -438,16 +759,42 @@ const PanchangPage = () => {
                     : 'bg-emerald-950/20 border-emerald-900/30 text-emerald-400'
                 }`}>
                   <div className="flex items-center gap-2">
-                    <ShieldAlert className="h-5 w-5" />
+                    <ShieldAlert className="h-5 w-5 shrink-0" />
                     <div>
-                      <span className="font-bold text-sm block">गंडमूल नक्षत्र विचार (Gandmool Status)</span>
+                      <span className="font-bold text-sm block">गंडमूल विचार (Gandmool)</span>
                       <span className="text-xs text-slate-400">
-                        {panchang.gandmool ? "अश्विनी/अश्लेषा/मूल नक्षत्र चालू है (शांति पूजा आवश्यक)" : "गंडमूल दोष मुक्त समय है"}
+                        {panchang.gandmool ? "गंडमूल नक्षत्र चालू है (शांति पूजा आवश्यक)" : "गंडमूल दोष मुक्त समय है"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={`p-4 rounded-lg border flex items-center justify-between ${
+                  panchang.bhadraActive 
+                    ? 'bg-amber-950/25 border-amber-800/40 text-amber-300' 
+                    : 'bg-emerald-950/20 border-emerald-900/30 text-emerald-400'
+                }`}>
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="h-5 w-5 shrink-0" />
+                    <div>
+                      <span className="font-bold text-sm block">भद्रा विचार (Bhadra / विष्टि)</span>
+                      <span className="text-xs text-slate-400">
+                        {panchang.bhadraInfo || "आज भद्रा नहीं है"}
                       </span>
                     </div>
                   </div>
                 </div>
               </div>
+
+              <p className="text-[11px] text-muted-foreground text-center pt-1">
+                {panchangSystem === 'surya_siddhanta'
+                  ? (language === 'en'
+                      ? `Calculated using Traditional Surya Siddhanta (Kashi/Bihar Panchang tradition) with local Sunrise/Sunset for ${selectedCityObj.name}, ${selectedCityObj.state} in IST.`
+                      : `गणना पद्धति: पारम्परिक सूर्य सिद्धान्त (काशी/बिहार पंचांग परंपरा) — स्थानीय सूर्योदय-सूर्यास्त ${selectedCityObj.name}, ${selectedCityObj.state} (IST) पर आधारित।`)
+                  : (language === 'en'
+                      ? `Calculated using Drik Ganita (Lahiri Chitrapaksha Ayanamsa) for ${selectedCityObj.name}, ${selectedCityObj.state} in IST.`
+                      : `गणना पद्धति: दृक् गणित (लाहिड़ी चित्रापक्ष अयनांश) — ${selectedCityObj.name}, ${selectedCityObj.state} के सटीक अक्षांश-देशांतर व IST पर आधारित।`)}
+              </p>
             </TabsContent>
 
             {/* Muhurats Tab */}
@@ -462,10 +809,12 @@ const PanchangPage = () => {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-4 text-xs">
-                    <div className="p-2.5 rounded bg-emerald-950/30 border border-emerald-900/30">
-                      <span className="font-bold text-emerald-400 block mb-0.5">अभिजीत मुहूर्त (Abhijit)</span>
+                    <div className={`p-2.5 rounded border ${isWednesday ? 'bg-amber-950/30 border-amber-900/30' : 'bg-emerald-950/30 border-emerald-900/30'}`}>
+                      <span className={`font-bold block mb-0.5 ${isWednesday ? 'text-amber-400' : 'text-emerald-400'}`}>अभिजीत मुहूर्त (Abhijit)</span>
                       <span className="text-slate-300 font-medium">{abhijitTime}</span>
-                      <span className="text-[10px] text-muted-foreground block mt-1">सर्वश्रेष्ठ मांगलिक मुहूर्त (बुधवार वर्जित)</span>
+                      <span className="text-[10px] text-muted-foreground block mt-1">
+                        {isWednesday ? "आज बुधवार है — बुधवार को अभिजीत मुहूर्त वर्जित माना जाता है।" : "सर्वश्रेष्ठ मांगलिक मुहूर्त (बुधवार वर्जित)"}
+                      </span>
                     </div>
 
                     <div className="p-2.5 rounded bg-rose-950/30 border border-rose-900/30">
@@ -623,52 +972,53 @@ const PanchangPage = () => {
             {/* Finder & Festivals Tab */}
             <TabsContent value="muhuratFinder" className="mt-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Muhurat Finder */}
+                {/* Dynamic Muhurat Finder */}
                 <Card className="bg-purple-950/5 border-purple-900/20">
                   <CardHeader>
                     <CardTitle className="text-purple-300 text-sm flex items-center">
                       <CalendarCheck className="mr-2 text-purple-400" />
-                      {language === 'en' ? 'Muhurat Finder' : 'शुभ मुहूर्त शोधक (आगामी तिथियां)'}
+                      {language === 'en' ? `Muhurat Finder (${activeYear})` : `शुभ मुहूर्त शोधक (${activeYear})`}
                     </CardTitle>
+                    <CardDescription>
+                      {language === 'en'
+                        ? 'Dynamically computed from Tithi, Nakshatra & Vaar for the selected month and year'
+                        : 'चयनित वर्ष और माह के वास्तविक तिथि-नक्षत्र-वार के आधार पर गणन'}
+                    </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4 text-xs">
-                    <div className="p-3 rounded bg-purple-950/20 border border-purple-900/10">
-                      <span className="font-bold text-purple-300 block mb-1">विवाह मुहूर्त (Marriage)</span>
-                      <p className="text-slate-300">चैत्र शुक्ल द्वितीया, तृतीया, एवं पंचमी (18, 19, और 21 तारीख)</p>
-                    </div>
-                    <div className="p-3 rounded bg-purple-950/20 border border-purple-900/10">
-                      <span className="font-bold text-purple-300 block mb-1">गृह प्रवेश (House Warming)</span>
-                      <p className="text-slate-300">वैशाख शुक्ल एकादशी (अक्षय तृतीया के समीप उत्तम योग)</p>
-                    </div>
-                    <div className="p-3 rounded bg-purple-950/20 border border-purple-900/10">
-                      <span className="font-bold text-purple-300 block mb-1">वाहन / संपत्ति क्रय (Vehicle Purchase)</span>
-                      <p className="text-slate-300">रोहिणी और हस्त नक्षत्र युक्त शनिवार, रविवार (पुष्य योग विशिष्ट)</p>
-                    </div>
-                    <div className="p-3 rounded bg-purple-950/20 border border-purple-900/10">
-                      <span className="font-bold text-purple-300 block mb-1">व्यापार उद्घाटन (Business Opening)</span>
-                      <p className="text-slate-300">बुधवार और गुरुवार के लाभ/अमृत चौघड़िया मुहूर्त</p>
-                    </div>
+                    {dynamicMuhurats.map((cat, idx) => (
+                      <div key={idx} className="p-3 rounded bg-purple-950/20 border border-purple-900/10">
+                        <span className="font-bold text-purple-300 block mb-1">{cat.title}</span>
+                        <p className="text-amber-300 font-medium mb-1">{cat.dates}</p>
+                        <p className="text-[11px] text-slate-400">{cat.detail}</p>
+                      </div>
+                    ))}
                   </CardContent>
                 </Card>
 
-                {/* Festival Calendar */}
+                {/* Dynamic Festival Calendar */}
                 <Card className="bg-purple-950/5 border-purple-900/20">
                   <CardHeader>
                     <CardTitle className="text-purple-300 text-sm flex items-center">
                       <CalendarCheck className="mr-2 text-amber-500" />
-                      {language === 'en' ? 'Festival & Vrats Calendar' : 'मासिक व्रत एवं हिन्दू त्योहार सूची'}
+                      {language === 'en' ? `Festivals & Vrats (${activeYear})` : `मासिक व्रत एवं हिन्दू त्योहार सूची (${activeYear})`}
                     </CardTitle>
+                    <CardDescription>
+                      {language === 'en'
+                        ? 'Calculated dynamically for any past or future year'
+                        : 'किसी भी भूत या भविष्य के वर्ष के लिए स्वचालित गणना'}
+                    </CardDescription>
                   </CardHeader>
-                  <CardContent className="space-y-3 text-xs">
-                    {getFestivals().map((f: any, idx) => (
+                  <CardContent className="space-y-3 text-xs max-h-[430px] overflow-y-auto">
+                    {dynamicFestivals.map((f, idx) => (
                       <div key={idx} className="flex flex-col border-b border-purple-900/10 pb-3 last:border-b-0 gap-1.5 pt-2">
-                        <div className="flex justify-between items-center">
+                        <div className="flex justify-between items-center gap-2">
                           <span className="font-bold text-sm text-slate-200">{f.name}</span>
-                          <span className="text-[11px] font-semibold text-amber-400 bg-amber-950/20 px-2 py-0.5 rounded border border-amber-900/30 font-mono">{f.date}</span>
+                          <span className="text-[11px] font-semibold text-amber-400 bg-amber-950/20 px-2 py-0.5 rounded border border-amber-900/30 font-mono shrink-0">{f.date}</span>
                         </div>
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-slate-400">{f.time}</span>
-                          <Badge variant="cosmic" className="text-[10px] px-2 py-0.5">
+                        <div className="flex justify-between items-center text-xs gap-2">
+                          <span className="text-slate-400">{f.time} • <span className="text-purple-300">{f.hinduDate}</span></span>
+                          <Badge variant="cosmic" className="text-[10px] px-2 py-0.5 shrink-0">
                             {f.type}
                           </Badge>
                         </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PlanetaryPosition, ZODIAC_SIGNS } from '../lib/astroEngine';
+import { PlanetaryPosition, ZODIAC_SIGNS, HINDI_ZODIAC_SIGNS } from '../lib/astroEngine';
 import { useTranslation } from '../hooks/useTranslation';
 
 interface KundaliChartProps {
@@ -11,25 +11,35 @@ export const KundaliChart: React.FC<KundaliChartProps> = ({ planets, title = "La
   const { t, language } = useTranslation();
   const [style, setStyle] = useState<'north' | 'south'>('north');
 
+  const isHindi = ['hi', 'mr', 'ta', 'te', 'gu', 'bn', 'kn'].includes(language);
+
   // Find Ascendant (Lagna) sign index (0-11)
   const ascendantPlanet = planets.find(p => p.name === "Ascendant");
   const ascendantSign = ascendantPlanet ? ascendantPlanet.sign : "Aries";
   const ascIndex = ZODIAC_SIGNS.indexOf(ascendantSign);
+  const lagnaDegree = ascendantPlanet ? ascendantPlanet.degree : 0;
+
+  // Lagna sign name
+  const lagnaHindiName = HINDI_ZODIAC_SIGNS[ascIndex] || '';
+  const lagnaEnName = ZODIAC_SIGNS[ascIndex] || '';
 
   // Group planets by house (1-12)
   const planetsByHouse: Record<number, PlanetaryPosition[]> = {};
-  for (let i = 1; i <= 12; i++) {
-    planetsByHouse[i] = [];
-  }
+  for (let i = 1; i <= 12; i++) planetsByHouse[i] = [];
   planets.forEach(p => {
-    if (p.name !== "Ascendant") {
-      planetsByHouse[p.house]?.push(p);
-    }
+    if (p.name !== "Ascendant") planetsByHouse[p.house]?.push(p);
   });
 
-  // Localized abbreviations for planets
+  // Group planets by sign index (0-11) for South Indian
+  const planetsBySign: Record<number, PlanetaryPosition[]> = {};
+  for (let i = 0; i < 12; i++) planetsBySign[i] = [];
+  planets.forEach(p => {
+    const si = ZODIAC_SIGNS.indexOf(p.sign);
+    if (si !== -1 && p.name !== "Ascendant") planetsBySign[si].push(p);
+  });
+
+  // Planet abbreviations
   const getPlanetAbbr = (name: string) => {
-    const isHindi = ['hi', 'mr', 'ta', 'te', 'gu', 'bn', 'kn'].includes(language);
     if (isHindi) {
       switch (name) {
         case "Sun": return "सू";
@@ -59,83 +69,114 @@ export const KundaliChart: React.FC<KundaliChartProps> = ({ planets, title = "La
     }
   };
 
-  // Sign number in North Indian house
+  // Sign number (1-indexed) for a given house in North Indian chart
   const getSignNumForNorthHouse = (houseNum: number) => {
-    return (ascIndex + houseNum - 1) % 12 + 1;
+    return ((ascIndex + houseNum - 1) % 12) + 1;
+  };
+
+  // Render stacked planet list centered at (cx, cy)
+  // Planets stack vertically, 2 per row, centered
+  const renderPlanetsAt = (housePlanets: PlanetaryPosition[], cx: number, cy: number) => {
+    if (housePlanets.length === 0) return null;
+    const rows: string[][] = [];
+    let cur: string[] = [];
+    housePlanets.forEach((p, i) => {
+      const retroSuffix = p.retrograde ? (isHindi ? "(व)" : "(R)") : "";
+      const abbr = getPlanetAbbr(p.name) + retroSuffix;
+      cur.push(abbr);
+      if (cur.length === 2 || i === housePlanets.length - 1) {
+        rows.push([...cur]);
+        cur = [];
+      }
+    });
+    const lh = 12;
+    const totalH = rows.length * lh;
+    const startY = cy - totalH / 2 + lh / 2 + 2;
+    return rows.map((row, ri) => (
+      <text
+        key={ri}
+        x={cx}
+        y={startY + ri * lh}
+        textAnchor="middle"
+        fontSize="10"
+        fill="#e879f9"
+        fontWeight="700"
+      >
+        {row.join(" ")}
+      </text>
+    ));
   };
 
   const renderNorthIndian = () => {
-    // 12 houses centers & planet layout coordinates
-    const houseCenters = [
-      { house: 1, x: 200, y: 130, signX: 200, signY: 175 },
-      { house: 2, x: 100, y: 70, signX: 130, signY: 85 },
-      { house: 3, x: 70, y: 100, signX: 85, signY: 130 },
-      { house: 4, x: 130, y: 200, signX: 175, signY: 200 },
-      { house: 5, x: 70, y: 300, signX: 85, signY: 270 },
-      { house: 6, x: 100, y: 330, signX: 130, signY: 315 },
-      { house: 7, x: 200, y: 270, signX: 200, signY: 225 },
-      { house: 8, x: 300, y: 330, signX: 270, signY: 315 },
-      { house: 9, x: 330, y: 300, signX: 315, signY: 270 },
-      { house: 10, x: 270, y: 200, signX: 225, signY: 200 },
-      { house: 11, x: 330, y: 100, signX: 315, signY: 130 },
-      { house: 12, x: 300, y: 70, signX: 270, signY: 85 }
+    // North Indian fixed diamond chart (400×400 viewbox, 10px padding)
+    // Coordinates verified inside each triangle/diamond polygon so neither sign numbers nor planets cross diagonal borders.
+    const houses: { house: number; sx: number; sy: number; px: number; py: number }[] = [
+      { house: 1, sx: 200, sy: 176, px: 200, py: 112 },
+      { house: 2, sx: 105, sy: 84, px: 105, py: 42 },
+      { house: 3, sx: 76, sy: 109, px: 42, py: 105 },
+      { house: 4, sx: 168, sy: 204, px: 105, py: 200 },
+      { house: 5, sx: 76, sy: 299, px: 42, py: 295 },
+      { house: 6, sx: 105, sy: 325, px: 105, py: 358 },
+      { house: 7, sx: 200, sy: 233, px: 200, py: 295 },
+      { house: 8, sx: 295, sy: 325, px: 295, py: 358 },
+      { house: 9, sx: 324, sy: 299, px: 358, py: 295 },
+      { house: 10, sx: 232, sy: 204, px: 295, py: 200 },
+      { house: 11, sx: 324, sy: 109, px: 358, py: 105 },
+      { house: 12, sx: 295, sy: 84, px: 295, py: 42 },
     ];
 
     return (
-      <svg className="w-full h-full border border-purple-900/30 rounded bg-black/40 shadow-inner" viewBox="0 0 400 400">
-        {/* Outer Square */}
-        <rect x="10" y="10" width="380" height="380" fill="none" stroke="#a855f7" strokeWidth="2.5" />
-        
-        {/* Diagonals */}
-        <line x1="10" y1="10" x2="390" y2="390" stroke="#a855f7" strokeWidth="1.5" />
-        <line x1="390" y1="10" x2="10" y2="390" stroke="#a855f7" strokeWidth="1.5" />
+      <svg
+        className="w-full h-full border border-purple-900/30 rounded bg-black/40 shadow-inner"
+        viewBox="0 0 400 400"
+      >
+        {/* Outer square border */}
+        <rect x="10" y="10" width="380" height="380" fill="none" stroke="#7c3aed" strokeWidth="2" />
 
-        {/* Inner Diamond */}
-        <line x1="200" y1="10" x2="10" y2="200" stroke="#a855f7" strokeWidth="1.5" />
-        <line x1="10" y1="200" x2="200" y2="390" stroke="#a855f7" strokeWidth="1.5" />
-        <line x1="200" y1="390" x2="390" y2="200" stroke="#a855f7" strokeWidth="1.5" />
-        <line x1="390" y1="200" x2="200" y2="10" stroke="#a855f7" strokeWidth="1.5" />
+        {/* Diagonals: corner to corner */}
+        <line x1="10" y1="10" x2="390" y2="390" stroke="#7c3aed" strokeWidth="1.5" />
+        <line x1="390" y1="10" x2="10" y2="390" stroke="#7c3aed" strokeWidth="1.5" />
 
-        {/* Render sign numbers and planets */}
-        {houseCenters.map((hc) => {
-          const signNum = getSignNumForNorthHouse(hc.house);
-          const housePlanets = planetsByHouse[hc.house] || [];
-          
+        {/* Inner diamond: mid-points connected */}
+        <line x1="200" y1="10" x2="10" y2="200" stroke="#7c3aed" strokeWidth="1.5" />
+        <line x1="10" y1="200" x2="200" y2="390" stroke="#7c3aed" strokeWidth="1.5" />
+        <line x1="200" y1="390" x2="390" y2="200" stroke="#7c3aed" strokeWidth="1.5" />
+        <line x1="390" y1="200" x2="200" y2="10" stroke="#7c3aed" strokeWidth="1.5" />
+
+        {/* House cells */}
+        {houses.map(({ house, sx, sy, px, py }) => {
+          const signNum = getSignNumForNorthHouse(house);
+          const hp = planetsByHouse[house] || [];
           return (
-            <g key={hc.house} className="select-none">
-              {/* House Number (Vedic Sign Number) */}
-              <text 
-                x={hc.signX} 
-                y={hc.signY} 
-                textAnchor="middle" 
-                fontSize="12" 
-                fontWeight="bold" 
-                fill="#cbd5e1"
+            <g key={house} className="select-none">
+              {/* Sign number (rashi number in this house) — tucked cleanly at inner apex */}
+              <text
+                x={sx}
+                y={sy}
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight="bold"
+                fill="#94a3b8"
               >
                 {signNum}
               </text>
-              
-              {/* House identifier indicator in small text for reference */}
-              {hc.house === 1 && (
-                <text x="200" y="120" textAnchor="middle" fontSize="9" fill="#a855f7" opacity="0.6">
-                  ल (Lagn)
+
+              {/* Lagna indicator (ल 2°) cleanly inside House 1 away from borders */}
+              {house === 1 && (
+                <text
+                  x={200}
+                  y={hp.length > 0 ? 54 : 108}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fill="#a855f7"
+                  fontWeight="bold"
+                >
+                  {isHindi ? `ल ${lagnaDegree}°` : `Lg ${lagnaDegree}°`}
                 </text>
               )}
 
-              {/* Planet Abbreviations */}
-              <text 
-                x={hc.x} 
-                y={hc.y} 
-                textAnchor="middle" 
-                fontSize="13" 
-                fill="#e879f9"
-                fontWeight="600"
-              >
-                {housePlanets.map((p, idx) => {
-                  const tag = getPlanetAbbr(p.name) + (p.retrograde ? "(R)" : "");
-                  return idx === 0 ? tag : ` , ${tag}`;
-                })}
-              </text>
+              {/* Planet abbreviations — stacked, centered in house */}
+              {renderPlanetsAt(hp, px, py)}
             </g>
           );
         })}
@@ -144,32 +185,8 @@ export const KundaliChart: React.FC<KundaliChartProps> = ({ planets, title = "La
   };
 
   const renderSouthIndian = () => {
-    // South Indian layout represents 12 static sign boxes arranged in a border loop.
-    // 0: Pisces, 1: Aries, 2: Taurus, 3: Gemini
-    // 4: Cancer, 5: Leo, 6: Virgo, 7: Libra
-    // 8: Scorpio, 9: Sagittarius, 10: Capricorn, 11: Aquarius
-    const boxRashiNames = [
-      "मीन / Pisces", "मेष / Aries", "वृषभ / Taurus", "मिथुन / Gemini",
-      "कर्क / Cancer", "सिंह / Leo", "कन्या / Virgo", "तुला / Libra",
-      "वृश्चिक / Scorpio", "धनु / Sagittarius", "मकर / Capricorn", "कुंभ / Aquarius"
-    ];
-
-    const boxCoordinates = [
-      { signIdx: 11, col: 0, row: 0 }, // Pisces (fixed at 11 in standard counting)
-      { signIdx: 0, col: 1, row: 0 },  // Aries
-      { signIdx: 1, col: 2, row: 0 },  // Taurus
-      { signIdx: 2, col: 3, row: 0 },  // Gemini
-      { signIdx: 3, col: 3, row: 1 },  // Cancer
-      { signIdx: 4, col: 3, row: 2 },  // Leo
-      { signIdx: 5, col: 3, row: 3 },  // Virgo
-      { signIdx: 6, col: 2, row: 3 },  // Libra
-      { signIdx: 7, col: 1, row: 3 },  // Scorpio
-      { signIdx: 8, col: 0, row: 3 },  // Sagittarius
-      { signIdx: 9, col: 0, row: 2 },  // Capricorn
-      { signIdx: 10, col: 0, row: 1 }  // Aquarius
-    ];
-
-    const getBoxSignIdx = (col: number, row: number) => {
+    // South Indian: 4×4 grid with center 2×2 blank; signs fixed at positions
+    const getBoxSignIdx = (col: number, row: number): number => {
       if (row === 0 && col === 0) return 11; // Pisces
       if (row === 0 && col === 1) return 0;  // Aries
       if (row === 0 && col === 2) return 1;  // Taurus
@@ -185,105 +202,79 @@ export const KundaliChart: React.FC<KundaliChartProps> = ({ planets, title = "La
       return -1;
     };
 
-    const w = 95;
-    const h = 95;
+    const w = 95, h = 95, pad = 10;
 
     return (
-      <svg className="w-full h-full border border-purple-900/30 rounded bg-black/40 shadow-inner" viewBox="0 0 400 400">
-        {/* Draw 4x4 grid boxes */}
+      <svg
+        className="w-full h-full border border-purple-900/30 rounded bg-black/40 shadow-inner"
+        viewBox="0 0 400 400"
+      >
         {Array.from({ length: 4 }).map((_, r) =>
           Array.from({ length: 4 }).map((_, c) => {
-            // Skip the central 4 boxes
             if (r > 0 && r < 3 && c > 0 && c < 3) {
               if (r === 1 && c === 1) {
                 return (
-                  <rect 
-                    key={`center`}
-                    x={w + 10} 
-                    y={h + 10} 
-                    width={w * 2} 
-                    height={h * 2} 
-                    fill="#a855f7" 
-                    fillOpacity="0.05"
-                  />
+                  <g key="center">
+                    <rect x={pad + w} y={pad + h} width={w * 2} height={h * 2}
+                      fill="#a855f7" fillOpacity="0.04" stroke="#7c3aed" strokeWidth="1" />
+                    <text x={pad + w * 2} y={pad + h + h} textAnchor="middle" fontSize="8" fill="#7c3aed" opacity="0.5">
+                      {isHindi ? 'दक्षिण\nभारतीय' : 'South\nIndian'}
+                    </text>
+                  </g>
                 );
               }
               return null;
             }
-
-            const x = 10 + c * w;
-            const y = 10 + r * h;
+            const x = pad + c * w;
+            const y = pad + r * h;
             const signIdx = getBoxSignIdx(c, r);
-            const signName = signIdx !== -1 ? ZODIAC_SIGNS[signIdx] : "";
-            
-            // Find planets in this sign
-            const planetsInSign = planets.filter(p => p.sign === signName);
-            const isLagna = ascendantSign === signName;
+            if (signIdx === -1) return null;
+            const isLagna = signIdx === ascIndex;
+            const hp = planetsBySign[signIdx] || [];
+
+            const rows: string[][] = [];
+            let cur: string[] = [];
+            hp.forEach((p, i) => {
+              const abbr = getPlanetAbbr(p.name) + (p.retrograde ? "(R)" : "");
+              cur.push(abbr);
+              if (cur.length === 2 || i === hp.length - 1) { rows.push([...cur]); cur = []; }
+            });
+            const lh = 13;
+            const totalPH = rows.length * lh;
+            const startPY = y + h / 2 + 10 - totalPH / 2 + lh / 2;
 
             return (
               <g key={`${r}-${c}`}>
-                <rect 
-                  x={x} 
-                  y={y} 
-                  width={w} 
-                  height={h} 
-                  fill="none" 
-                  stroke="#a855f7" 
-                  strokeWidth="1.5"
-                />
-                
-                {/* Diagonal line if Lagna is here */}
+                <rect x={x} y={y} width={w} height={h}
+                  fill={isLagna ? "rgba(168,85,247,0.09)" : "none"}
+                  stroke="#7c3aed" strokeWidth="1.5" />
+
+                {/* Lagna diagonal */}
                 {isLagna && (
-                  <line 
-                    x1={x} 
-                    y1={y} 
-                    x2={x + w} 
-                    y2={y + h} 
-                    stroke="#e879f9" 
-                    strokeWidth="1" 
-                    strokeDasharray="2"
-                  />
+                  <>
+                    <line x1={x} y1={y} x2={x + w} y2={y + h}
+                      stroke="#e879f9" strokeWidth="1" strokeDasharray="3" />
+                    <text x={x + w - 4} y={y + 14} textAnchor="end" fontSize="9" fill="#a855f7" fontWeight="bold">
+                      {isHindi ? 'ल' : 'L'}
+                    </text>
+                  </>
                 )}
 
-                {/* Box header - Sign name abbreviation */}
-                {signIdx !== -1 && (
-                  <text 
-                    x={x + 5} 
-                    y={y + 15} 
-                    fontSize="9" 
-                    fill="#94a3b8"
-                  >
-                    {language === 'en' ? ZODIAC_SIGNS[signIdx].substring(0, 3) : HINDI_ZODIAC_SIGNS[signIdx]}
-                  </text>
-                )}
+                {/* Sign number */}
+                <text x={x + 6} y={y + 14} fontSize="10" fill="#94a3b8" fontWeight="bold">{signIdx + 1}</text>
 
-                {/* Lagna indicator label */}
-                {isLagna && (
-                  <text 
-                    x={x + w - 25} 
-                    y={y + 15} 
-                    fontSize="10" 
-                    fill="#a855f7" 
-                    fontWeight="bold"
-                  >
-                    ल / L
-                  </text>
-                )}
-
-                {/* Planets text */}
-                <text 
-                  x={x + w/2} 
-                  y={y + h/2 + 5} 
-                  textAnchor="middle" 
-                  fontSize="12" 
-                  fill="#e879f9"
-                  fontWeight="600"
-                >
-                  {planetsInSign
-                    .filter(p => p.name !== "Ascendant")
-                    .map(p => getPlanetAbbr(p.name) + (p.retrograde ? "R" : ""))
-                    .join(", ")}
+                {/* Sign name abbreviation */}
+                <text x={x + w / 2} y={y + 27} textAnchor="middle" fontSize="8" fill="#64748b">
+                  {isHindi ? HINDI_ZODIAC_SIGNS[signIdx] : ZODIAC_SIGNS[signIdx].substring(0, 3)}
                 </text>
+
+                {/* Planets */}
+                {rows.map((row, ri) => (
+                  <text key={ri} x={x + w / 2} y={startPY + ri * lh}
+                    textAnchor="middle" fontSize="11" fill="#e879f9" fontWeight="700">
+                    {row.join("  ")}
+                  </text>
+                ))}
               </g>
             );
           })
@@ -293,37 +284,36 @@ export const KundaliChart: React.FC<KundaliChartProps> = ({ planets, title = "La
   };
 
   return (
-    <div className="flex flex-col items-center">
-      <div className="flex justify-between w-full items-center mb-4">
-        <h3 className="text-lg font-semibold text-purple-200">{title}</h3>
-        <div className="inline-flex rounded-md shadow-sm">
+    <div className="flex flex-col items-center w-full">
+      <div className="flex justify-between w-full items-center mb-3 no-print">
+        {title && <h3 className="text-sm font-semibold text-purple-200">{title}</h3>}
+        <div className="inline-flex rounded-md shadow-sm ml-auto">
           <button
             onClick={() => setStyle('north')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-l-md transition-all ${
-              style === 'north'
-                ? 'bg-purple-600 text-white border-purple-600'
-                : 'bg-purple-950/40 text-purple-300 border border-purple-900/50 hover:bg-purple-900/30'
-            }`}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-l-md transition-all ${style === 'north'
+              ? 'bg-purple-600 text-white'
+              : 'bg-purple-950/40 text-purple-300 border border-purple-900/50 hover:bg-purple-900/30'
+              }`}
           >
-            {language === 'en' ? 'North Indian' : 'उत्तर भारतीय'}
+            {isHindi ? 'उत्तर भारतीय' : 'North Indian'}
           </button>
           <button
             onClick={() => setStyle('south')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-r-md transition-all ${
-              style === 'south'
-                ? 'bg-purple-600 text-white border-purple-600'
-                : 'bg-purple-950/40 text-purple-300 border border-purple-900/50 hover:bg-purple-900/30'
-            }`}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-r-md transition-all ${style === 'south'
+              ? 'bg-purple-600 text-white'
+              : 'bg-purple-950/40 text-purple-300 border border-purple-900/50 hover:bg-purple-900/30'
+              }`}
           >
-            {language === 'en' ? 'South Indian' : 'दक्षिण भारतीय'}
+            {isHindi ? 'दक्षिण भारतीय' : 'South Indian'}
           </button>
         </div>
       </div>
 
-      <div className="w-[300px] h-[300px] sm:w-[360px] sm:h-[360px] md:w-[400px] md:h-[400px]">
+      <div className="w-full max-w-[400px] aspect-square mx-auto">
         {style === 'north' ? renderNorthIndian() : renderSouthIndian()}
       </div>
     </div>
   );
 };
+
 export default KundaliChart;

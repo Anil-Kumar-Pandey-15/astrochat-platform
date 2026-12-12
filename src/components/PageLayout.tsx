@@ -10,11 +10,15 @@ interface PageLayoutProps {
 const PageLayout = ({ children }: PageLayoutProps) => {
   return (
     <div className="flex flex-col min-h-screen">
-      <Navbar />
+      <div className="no-print">
+        <Navbar />
+      </div>
       <main className="flex-grow">
         {children}
       </main>
-      <Footer />
+      <div className="no-print">
+        <Footer />
+      </div>
     </div>
   );
 };

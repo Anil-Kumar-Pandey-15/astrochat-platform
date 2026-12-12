@@ -99,3 +99,51 @@
     @apply bg-background text-foreground;
   }
 }
+
+@page {
+  size: A4;
+  margin: 10mm 12mm;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .page-break-before {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+  .page-break-inside-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  body {
+    background-color: white !important;
+    color: black !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Override Kundali chart SVG colors for clear black-and-white printing */
+  svg {
+    background-color: white !important;
+    background: white !important;
+    border-color: #000000 !important;
+  }
+  rect {
+    stroke: #000000 !important;
+  }
+  line {
+    stroke: #000000 !important;
+  }
+  text {
+    fill: #000000 !important;
+  }
+}
+@media screen {
+  .print-only {
+    display: none !important;
+  }
+}
